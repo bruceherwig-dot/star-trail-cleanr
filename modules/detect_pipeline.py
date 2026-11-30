@@ -317,6 +317,83 @@ def _sahi_predict(model, img, tile_size, overlap):
     return result.object_prediction_list
 
 
+# How many tiles go to the graphics chip in one load. Until 2026-11-30 every
+# tile of a frame went in ONE load: about 176 tiles for a 42 MP frame, which
+# needed more than the ~10 GB a 16 GB MacBook Air lets the GPU use, and the
+# whole batch died (Sentry PYTHON-1A, Sony 7968x5320 RAW, v2.94). Each tile is
+# judged on its own, so the group size changes peak memory, not the result.
+TILE_GROUP = 16
+
+
+def _is_gpu_out_of_memory(exc) -> bool:
+    """True for the graphics chip running out of memory: CUDA raises
+    torch.OutOfMemoryError, Apple's MPS raises a plain RuntimeError whose text
+    says 'out of memory'."""
+    if type(exc).__name__ == "OutOfMemoryError":
+        return True
+    return isinstance(exc, RuntimeError) and "out of memory" in str(exc).lower()
+
+
+def _free_gpu_memory():
+    """Hand cached graphics memory back after a failed load. Never raises."""
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        if hasattr(torch, "mps") and torch.backends.mps.is_available():
+            torch.mps.empty_cache()
+    except Exception:
+        pass
+
+
+def _predict_tiles(yolo, crops, conf, tile_size, group=None):
+    """Run YOLO over `crops` in groups and return one result per crop, in order.
+
+    If the graphics chip runs out of memory the group is halved and the same
+    tiles are tried again; if even one tile will not fit, the rest of the run
+    moves to the processor (slower, but the batch finishes instead of dying).
+    Timer "detect.tiles" records calls, seconds, groups sent, and every
+    shrink or processor fallback, so a memory squeeze shows in the run log."""
+    group = max(1, int(group or TILE_GROUP))
+    results = []
+    i = 0
+    on_processor = False
+    with _st.step("detect.tiles") as s:
+        s.count("tiles", len(crops))
+        while i < len(crops):
+            chunk = crops[i:i + group]
+            try:
+                if on_processor:
+                    out = yolo.predict(source=chunk, conf=conf, verbose=False,
+                                       imgsz=tile_size, device="cpu")
+                else:
+                    out = yolo.predict(source=chunk, conf=conf, verbose=False,
+                                       imgsz=tile_size)
+            except Exception as exc:
+                if on_processor:
+                    raise
+                if not _is_gpu_out_of_memory(exc):
+                    raise
+                _free_gpu_memory()
+                if group > 1:
+                    group = max(1, group // 2)
+                    s.count("gpu_out_of_memory_smaller_group")
+                    print(f"  Graphics memory full: retrying with {group} "
+                          f"tile(s) at a time.", flush=True)
+                    continue
+                s.count("gpu_out_of_memory_moved_to_processor")
+                print("  Graphics memory full even for one tile: finishing "
+                      "on the processor.", flush=True)
+                print("STC_DEVICE:cpu", flush=True)
+                on_processor = True
+                group = max(1, int(TILE_GROUP))
+                continue
+            s.count("groups")
+            results.extend(out)
+            i += len(chunk)
+    return results
+
+
 def _sahi_predict_skip(model, img_rgb, tile_size, overlap, fg_mask):
     """Tiled YOLO inference that skips tiles fully covered by the foreground
     (sky) mask and blacks out the foreground inside any partially-covered tile
@@ -378,14 +455,11 @@ def _sahi_predict_skip(model, img_rgb, tile_size, overlap, fg_mask):
     if not kept:
         return [], n_skipped
 
-    # One batched YOLO call over every kept crop (the 5th tuple element is the
+    # YOLO over every kept crop in small groups (the 5th tuple element is the
     # padded BGR tile). Order of `results` matches the order of `kept`.
     yolo = model.model
     conf_thresh = getattr(model, "confidence_threshold", 0.25)
-    results = yolo.predict(
-        source=[t[4] for t in kept],
-        conf=conf_thresh, verbose=False, imgsz=tile_size,
-    )
+    results = _predict_tiles(yolo, [t[4] for t in kept], conf_thresh, tile_size)
 
     preds = []
     for (tx, ty, crop_w, crop_h, _), r in zip(kept, results):

@@ -75,6 +75,14 @@ STEPS = {
         "Repainting stuck pixels on the ground",
         "Fills each stuck ground pixel from its surroundings in every frame.",
         {"frames": "frames repainted", "ground_pixels": "ground pixels covered"}),
+    # ---- AI detection ----------------------------------------------------------------------
+    "detect.tiles": (
+        "Running the AI trail finder on the tiles",
+        "Sends each frame's tiles to the AI in small groups so a smaller computer's graphics memory does not overflow; if it still overflows, it uses smaller groups and finally the processor.",
+        {"tiles": "tiles checked by the AI",
+         "groups": "groups of tiles sent",
+         "gpu_out_of_memory_smaller_group": "times graphics memory ran full and a smaller group was tried",
+         "gpu_out_of_memory_moved_to_processor": "times graphics memory ran full even for one tile and the work moved to the processor"}),
     # ---- phantom pruning -------------------------------------------------------------------
     "phantom.grey_image": (
         "Making a brightness picture",
