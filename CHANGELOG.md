@@ -2,6 +2,12 @@
 
 ---
 
+## v3.16-beta
+This release fixes a crash on Macs with less memory when cleaning photos from high-megapixel cameras. Thank you to the user whose crash report showed us the problem. Cleaned frames are unchanged: on our test frames the AI found exactly the same trails as before.
+
+- **Fixed: cleaning stopped with a crash on some Macs with high-megapixel photos.** A MacBook Air cleaning 42 megapixel Sony RAW photos ran out of graphics memory and the run stopped. The AI cuts each photo into small squares, and the app was handing all of them (about 176 for a 42 megapixel photo) to the graphics chip at once. It now hands them over 16 at a time. In our test at that photo size, the most graphics memory used went from about 17 GB down to about 2.3 GB, with the same trails found and no loss of speed. If a computer still runs short, the app tries smaller groups, and as a last resort finishes the batch on the processor (slower, but the run completes) instead of stopping.
+- **Smoke tests:** 900 passing.
+
 ## v3.15-beta
 This release adds a Quality choice to the Timelapse tab, for anyone who wants a bigger, more detailed video to edit further.
 
