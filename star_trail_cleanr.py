@@ -927,6 +927,11 @@ def _pre_window_update_check():
         # User chose Continue — remember this release tag so we don't ask
         # again until something newer ships.
         SETTINGS.setValue("dismissed_update_tag", result["tag"])
+        try:
+            from modules.usage_report import note_update_skipped
+            note_update_skipped(result["tag"])
+        except Exception:
+            pass
     except Exception:
         return
 
@@ -4082,6 +4087,11 @@ class MainWindow(QMainWindow):
         self._update_banner.setVisible(False)
         if self._update_banner_tag:
             SETTINGS.setValue("dismissed_update_tag", self._update_banner_tag)
+            try:
+                from modules.usage_report import note_update_skipped
+                note_update_skipped(self._update_banner_tag)
+            except Exception:
+                pass
 
     def _on_update_download(self):
         """The orange update banner's Download button.

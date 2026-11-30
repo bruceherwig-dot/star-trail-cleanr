@@ -32,6 +32,10 @@ HOW TO READ THE OUTPUT
                      the airtight answer, and the earliest transition it can
                      describe is 2.86 -> 2.87, because the marker is written by
                      the version being left behind.
+  said "not now"     from v3.17 on, each report carries this install's running
+                     total of update offers it declined (Continue on the startup
+                     window, or closing the orange banner) and the newest version
+                     it turned down. The newest report per install is used.
 
 Needs paramiko and the DreamHost password at ~/.star_trail_cleanr/dreamhost_credentials.
 """
@@ -47,6 +51,7 @@ REMOTE = r'''
 python3 - <<'EOF'
 import json, collections
 recs = []
+skips_by_id = {}   # install id -> its newest report that carried a skip count
 for line in open("%s"):
     try:
         d = json.loads(line)
@@ -57,6 +62,10 @@ for line in open("%s"):
         continue
     recs.append((d.get("received", ""), r.get("install_id"), str(r.get("app_version")),
                  str(r.get("platform")), r.get("previous_version"), r.get("updated_via")))
+    if r.get("install_id") and r.get("update_skips"):
+        skips_by_id[r["install_id"]] = (d.get("received", ""), str(r.get("platform")),
+                                        str(r.get("app_version")), int(r["update_skips"]),
+                                        str(r.get("update_skipped_version") or ""))
 recs.sort()
 
 hist = collections.defaultdict(list)
@@ -98,6 +107,11 @@ for ts, p, prev, ver, via in prov:
 if not prov:
     print("   none yet. Expected until a machine already on 2.86+ moves to the next")
     print("   version: the marker is written by the version being left behind.")
+
+print("\ninstalls that said NOT NOW to an update (v3.17+ only): %%d" %% len(skips_by_id))
+for uid, (ts, p, ver, n, skipped) in sorted(skips_by_id.items(), key=lambda kv: kv[1][0]):
+    print("   %%s  %%s  running %%s  said not now %%d time(s), newest declined %%s" %% (
+        ts[:16], p, ver, n, skipped or "-"))
 EOF
 '''
 
