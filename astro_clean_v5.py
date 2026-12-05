@@ -183,6 +183,11 @@ def _raw_labeled_from_state(state, h, w):
     raw = np.zeros((h, w), dtype=np.uint8)
     for ri, pred in enumerate(state.raw_detections or []):
         label_id = min(ri + 1, 255)
+        small = dp._small_piece(pred, h, w)
+        if small is not None:                  # paint inside the detection's own box
+            piece, r0, c0 = small
+            raw[r0:r0 + piece.shape[0], c0:c0 + piece.shape[1]][piece] = label_id
+            continue
         try:
             bm = pred.mask.bool_mask
         except AttributeError:

@@ -230,10 +230,37 @@ class PipelineState:
 class _PredMaskWrap:
     """Tiny holder that exposes a boolean mask as `.bool_mask`, matching the
     attribute a real SAHI prediction's `.mask` has. Lets our home-grown
-    detections be read by the same code paths that read SAHI output."""
-    __slots__ = ("bool_mask",)
+    detections be read by the same code paths that read SAHI output.
+
+    Our own detections hold only their SMALL piece (`box_piece`) and where it sits
+    (`origin`, the row and column of its corner) on a frame of size `full_shape`.
+    A whole-frame mask per detection cost 22 MB each at 22 MP and 45 MB at 45 MP,
+    1.1 to 1.6 GB per busy frame (measured 2026-12-04). `.bool_mask` still works:
+    it draws the whole frame only when somebody asks, and does not keep it."""
+    __slots__ = ("_full", "box_piece", "origin", "full_shape")
     def __init__(self, bm):
-        self.bool_mask = bm
+        self._full = bm
+        self.box_piece = None
+        self.origin = None
+        self.full_shape = None
+
+    @classmethod
+    def from_piece(cls, piece, r0, c0, shape):
+        wrap = cls(None)
+        wrap.box_piece = piece
+        wrap.origin = (int(r0), int(c0))
+        wrap.full_shape = (int(shape[0]), int(shape[1]))
+        return wrap
+
+    @property
+    def bool_mask(self):
+        if self.box_piece is None:
+            return self._full
+        full = np.zeros(self.full_shape, dtype=bool)
+        r0, c0 = self.origin
+        ph, pw = self.box_piece.shape
+        full[r0:r0 + ph, c0:c0 + pw] = self.box_piece
+        return full
 
 
 class _PredScoreWrap:
@@ -254,6 +281,25 @@ class _SyntheticPred:
         # (r0, r1, c0, c1): an area known to hold every lit pixel of the mask (the
         # tile it came from). None when not known. See _pred_box.
         self.box = box
+
+    @classmethod
+    def from_piece(cls, piece, r0, c0, shape, conf):
+        """A detection kept as its own small boolean piece with its corner at
+        (r0, c0) on a frame of `shape`. Its box is the piece's own extent."""
+        ph, pw = piece.shape
+        pred = cls(None, conf, box=(int(r0), int(r0) + ph, int(c0), int(c0) + pw))
+        pred.mask = _PredMaskWrap.from_piece(piece, r0, c0, shape)
+        return pred
+
+
+def _small_piece(pred, h: int, w: int):
+    """(piece, r0, c0) for a detection held small on an (h, w) frame, else None.
+    `piece` is boolean and covers exactly the detection's box."""
+    m = getattr(pred, "mask", None)
+    piece = getattr(m, "box_piece", None)
+    if piece is None or m.full_shape != (h, w):
+        return None
+    return piece, m.origin[0], m.origin[1]
 
 
 def _load_as_rgb(image):
@@ -410,7 +456,8 @@ def _sahi_predict_skip(model, img_rgb, tile_size, overlap, fg_mask):
 
     Returns (predictions, n_skipped):
       predictions -- list of _SyntheticPred objects (one per kept mask segment),
-                     each carrying a full-frame boolean mask and a confidence.
+                     each carrying its small boolean piece, where it sits on
+                     the frame, and a confidence.
       n_skipped   -- count of tiles skipped because they were 100% foreground.
 
     Why it exists: this is the per-frame detection front door used by Stage 1
@@ -467,26 +514,28 @@ def _sahi_predict_skip(model, img_rgb, tile_size, overlap, fg_mask):
             continue
         confs = r.boxes.conf.tolist() if r.boxes is not None else []
         # Each detected segment is a polygon in TILE-local coords. Rasterise it
-        # into a tile-sized mask, then paste it into a full-frame mask at this
-        # tile's (tx, ty) origin so every detection lives in one shared space.
+        # into a tile-sized mask and keep just that, with this tile's (tx, ty)
+        # origin, so every detection still lives in one shared space.
         for seg_idx, seg_xy in enumerate(r.masks.xy):
             if len(seg_xy) < 3:   # need >=3 points to form a polygon
                 continue
             seg_conf = float(confs[seg_idx]) if seg_idx < len(confs) else 0.0
             local_u8 = np.zeros((tile_size, tile_size), dtype=np.uint8)
             cv2.fillPoly(local_u8, [np.array(seg_xy, dtype=np.int32)], 1)
-            global_mask = np.zeros((h, w), dtype=bool)
-            # Clamp the paste to the rows/cols actually available in the frame,
-            # so a tile that runs past the edge can never trigger a broadcast
-            # crash. No-op for in-bounds tiles (gh==crop_h, gw==crop_w).
+            # Clamp to the rows/cols actually available in the frame, so a tile
+            # that runs past the edge never reaches outside it. No-op for
+            # in-bounds tiles (gh==crop_h, gw==crop_w).
             gh = min(crop_h, h - ty)
             gw = min(crop_w, w - tx)
-            global_mask[ty:ty + gh, tx:tx + gw] = (
-                local_u8[:gh, :gw].astype(bool))
-            if global_mask.any():
-                preds.append(_SyntheticPred(global_mask, seg_conf,
-                                            box=(ty, ty + gh, tx, tx + gw)))
+            piece = local_u8[:gh, :gw].astype(bool)   # a copy: the tile buffer is freed
+            if piece.any():
+                preds.append(_SyntheticPred.from_piece(piece, ty, tx, (h, w), seg_conf))
 
+    if preds:
+        _st.count("detect.mask_store", "detections", len(preds))
+        _st.count("detect.mask_store", "kilobytes_held",
+                  sum(p.mask.box_piece.nbytes for p in preds) // 1024)
+        _st.count("detect.mask_store", "kilobytes_if_full_frame", len(preds) * h * w // 1024)
     return preds, n_skipped
 
 
@@ -1032,6 +1081,18 @@ def _union_of_masks(masks, h: int, w: int, boxes=None) -> np.ndarray:
     return (acc > 0).astype(np.uint8)
 
 
+def _union_pieces(union: np.ndarray, pieces) -> None:
+    """OR the small-piece detections into the 0/1 `union` image, in place.
+    `pieces` holds (piece, r0, c0) or None per detection."""
+    for small in pieces:
+        if small is None:
+            continue
+        piece, r0, c0 = small
+        a = union[r0:r0 + piece.shape[0], c0:c0 + piece.shape[1]]
+        np.bitwise_or(a, piece.view(np.uint8) if piece.flags["C_CONTIGUOUS"]
+                      else piece.astype(np.uint8), out=a)
+
+
 def _phantom_local_sky(gray: np.ndarray) -> np.ndarray:
     """Estimate the local sky level (the thin streak vanishes under a heavy
     median), at quarter resolution for speed, upsampled back."""
@@ -1082,7 +1143,11 @@ def stage_prune_phantoms(state: PipelineState, cfg: StageConfig,
     _st.add("phantom.grey_image", time.perf_counter() - _tp)
     _st.count("phantom.grey_image", "detections_in", len(preds))
 
-    lean = len(preds) * h * w > _PHANTOM_MASK_CACHE_BYTES
+    # Detections held as small pieces are never drawn full size. Only the others
+    # (the SAHI path used when there is no foreground mask) need whole-frame masks.
+    pieces = [_small_piece(p, h, w) for p in preds]
+    n_full = sum(1 for s in pieces if s is None)
+    lean = n_full * h * w > _PHANTOM_MASK_CACHE_BYTES
     if lean:
         # HUGE FRAME: never hold more than one detection's mask. The union is the same
         # either way; the masks are rebuilt below, and by the next stage, when needed.
@@ -1090,8 +1155,8 @@ def stage_prune_phantoms(state: PipelineState, cfg: StageConfig,
         _st.count("phantom.mask_build", "lean_one_at_a_time")
         _tp = time.perf_counter()
         acc = np.zeros((h, w), np.uint8)
-        for p in preds:
-            m = _pred_to_mask(p, h, w)
+        for p, small in zip(preds, pieces):
+            m = None if small is not None else _pred_to_mask(p, h, w)
             if m is not None:
                 r0, r1, c0, c1 = _pred_box(p, h, w)
                 if r1 > r0 and c1 > c0:
@@ -1100,10 +1165,12 @@ def stage_prune_phantoms(state: PipelineState, cfg: StageConfig,
             m = None
         union = (acc > 0).astype(np.uint8)
         del acc
+        _union_pieces(union, pieces)
         _st.add("phantom.mask_build", time.perf_counter() - _tp)
     else:
         _tp = time.perf_counter()
-        pred_masks = [_pred_to_mask(p, h, w) for p in preds]
+        pred_masks = [None if small is not None else _pred_to_mask(p, h, w)
+                      for p, small in zip(preds, pieces)]
         _st.add("phantom.mask_build", time.perf_counter() - _tp)
         _tp = time.perf_counter()
         boxes = [_pred_box(p, h, w) for p in preds]
@@ -1113,6 +1180,7 @@ def stage_prune_phantoms(state: PipelineState, cfg: StageConfig,
         if _n_whole:
             _st.count("phantom.mask_merge", "whole_frame_fallback", _n_whole)
         union = _union_of_masks(pred_masks, h, w, boxes)
+        _union_pieces(union, pieces)
         _st.add("phantom.mask_merge", time.perf_counter() - _tp)
     if union.sum() == 0:
         state.pred_masks = pred_masks if pred_masks is not None else []   # next stage builds
@@ -1193,8 +1261,11 @@ def stage_prune_phantoms(state: PipelineState, cfg: StageConfig,
     n_dropped = n_trimmed = 0
     notkill = ~kill
     for _k, pred in enumerate(preds):
-        m = pred_masks[_k] if pred_masks is not None else _pred_to_mask(pred, h, w)
-        if m is None:
+        small = pieces[_k]
+        m = None
+        if small is None:
+            m = pred_masks[_k] if pred_masks is not None else _pred_to_mask(pred, h, w)
+        if small is None and m is None:
             new_preds.append(pred)
             new_masks.append(None)
             continue
@@ -1213,11 +1284,14 @@ def stage_prune_phantoms(state: PipelineState, cfg: StageConfig,
         # counts as the exact lit-pixel box, without two sweeps of the whole frame.
         # A detection whose box is empty or whose mask has no lit pixel is kept as is.
         r0, r1, c0, c1 = _pred_box(pred, h, w)
-        if r1 <= r0 or c1 <= c0 or not m[r0:r1, c0:c1].any():
+        window = None
+        if r1 > r0 and c1 > c0:
+            window = small[0] if small is not None else m[r0:r1, c0:c1]
+        if window is None or not window.any():
             new_preds.append(pred)
             new_masks.append(None if lean else m)
             continue
-        sub = m[r0:r1, c0:c1] > 0
+        sub = window > 0
         orig = int(sub.sum())
         sub_kept = sub & notkill[r0:r1, c0:c1]
         kept = int(sub_kept.sum())
@@ -1229,13 +1303,9 @@ def stage_prune_phantoms(state: PipelineState, cfg: StageConfig,
                 conf = float(pred.score.value)
             except Exception:
                 conf = 0.5
-            # The synthetic prediction still needs a FULL-frame mask, but only
-            # the trimmed ones pay for that allocation now, not all 53.
-            trimmed = np.zeros(m.shape, dtype=bool)
-            trimmed[r0:r1, c0:c1] = sub_kept
-            # The trimmed shape sits inside the box it was cut from, so it keeps that box
-            # (later stages search only there instead of across the whole frame).
-            new_preds.append(_SyntheticPred(trimmed, conf, box=(r0, r1, c0, c1)))
+            # The trimmed shape sits inside the box it was cut from, so it is kept
+            # as that small piece (later stages look only there).
+            new_preds.append(_SyntheticPred.from_piece(sub_kept, r0, c0, (h, w), conf))
             # Deliberately NOT cached: let the next stage derive this one the
             # normal way, so the cache can never disagree with what the pipeline
             # would have produced on its own.
@@ -1317,7 +1387,10 @@ def stage_fit_polygons(state: PipelineState, cfg: StageConfig,
             # it is released when the next iteration rebinds m, so only one mask
             # is held at a time instead of all of them.
             cached_masks[_i] = None
-        if m is None:
+        small = _small_piece(pred, h, w)
+        if small is not None:
+            m = small[0].astype(np.uint8) * 255       # the small piece only
+        elif m is None:
             m = _pred_to_mask(pred, h, w)
         t_premask += time.perf_counter() - _t
         _st.add("fit.mask_build", time.perf_counter() - _t)
@@ -1338,7 +1411,7 @@ def stage_fit_polygons(state: PipelineState, cfg: StageConfig,
         # handed on is identical. Measured 2026-11-18: the two whole-frame sweeps were
         # 1.9 of the 4.0 s this stage took on a 20-frame batch.
         br0, br1, bc0, bc1 = _pred_box(pred, h, w)
-        _sm = m[br0:br1, bc0:bc1]
+        _sm = m if small is not None else m[br0:br1, bc0:bc1]   # the box's own pixels
         rows = np.any(_sm, axis=1)
         if not rows.any():
             t_scan += time.perf_counter() - _t
@@ -1355,7 +1428,7 @@ def stage_fit_polygons(state: PipelineState, cfg: StageConfig,
             _st.count("fit.edge_scan", "searched_whole_frame")     # no tile box known: the slow path
         else:
             _st.count("fit.edge_scan", "searched_tile_box")
-        mc = m[r0:r1 + 1, c0:c1 + 1]
+        mc = _sm[r0 - br0:r1 + 1 - br0, c0 - bc0:c1 + 1 - bc0]
         off = np.array([r0, c0])
         _t = time.perf_counter()
         crossing_pieces = None
