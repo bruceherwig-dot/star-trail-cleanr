@@ -36,6 +36,7 @@ import time
 import cv2
 import numpy as np
 
+from modules import step_timer
 from tools.hot_pixels_v2 import (
     build_hot_pixel_map_chromatic,
     build_hot_pixel_map_white,
@@ -47,6 +48,13 @@ class SkyDotsBail(Exception):
     shape (an unmasked landscape) rather than scattering across the sky. Removing
     them would erase part of the foreground, so the caller must fall back to the
     plain trail and tell the user."""
+
+
+def as_8bit(stack):
+    """The 0-255 view of a finished stack: itself when it is already 8-bit."""
+    if stack.dtype == np.uint16:
+        return (stack >> 8).astype(np.uint8)
+    return stack
 
 
 # ── the three per-dot tests (all read the finished plain stack `big`) ────────
@@ -255,7 +263,6 @@ def _detect_map(big, sample_frames, run_map=None, cand=None, fleck_ids=None):
     rest need evidence the finished stack does not contain."""
     H, W = big.shape[:2]
 
-    from modules import step_timer
     with step_timer.step("dots.map_chromatic"):
         ch = build_hot_pixel_map_chromatic(
             sample_frames, center_threshold=22, inner_threshold=11, min_fraction=0.6)
@@ -649,13 +656,21 @@ def _fill_specks(big, mask):
     lifted to match. That guarantee is the whole reason this function exists --
     a hole is the one failure a viewer's eye goes straight to.
 
+    A 16-bit picture is painted at 16 bits. OpenCV can only inpaint 16-bit data one
+    colour channel at a time, so that case runs three passes; 8-bit is unchanged.
+
     Returns (filled image, speck count, number of spots the safety pass lifted).
     """
     # Navier-Stokes, not Telea: measured on a trail severed by a 5px patch it
     # carries 94 of the trail's 150 through the gap where Telea manages 79, and
     # it never bottoms out at sky level inside the patch the way Telea does.
     m8 = (mask > 0).astype(np.uint8)
-    out = cv2.inpaint(big, m8, 3, cv2.INPAINT_NS)
+    if big.dtype == np.uint16:
+        step_timer.count("dots.fill", "painted_at_16_bit")
+        out = cv2.merge([cv2.inpaint(c, m8, 3, cv2.INPAINT_NS) for c in cv2.split(big)])
+    else:
+        out = cv2.inpaint(big, m8, 3, cv2.INPAINT_NS)
+    top = np.iinfo(big.dtype).max
 
     n, lab, st, ce = cv2.connectedComponentsWithStats(m8, 8)
     lifted = 0
@@ -679,7 +694,7 @@ def _fill_specks(big, mask):
         # ...EXCEPT pixels that are dark scenery rather than sky: a patch straddling
         # a tree or ridge edge has a dark side, and raising that to the sky colour
         # paints a pale blotch on the object. Those keep what the inpainting gave.
-        floor = np.clip(sky, 0, 255).astype(np.uint8)
+        floor = np.clip(sky, 0, top).astype(big.dtype)
         is_scenery = patch.max(axis=1) < _FG_FRAC * float(sky.max())
         raised = patch.copy()
         raised[~is_scenery] = np.maximum(patch[~is_scenery], floor)
@@ -698,8 +713,8 @@ def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
         cleaned_dir: folder of cleaned frames.
         names: the frame filenames to stack, IN THE SAME ORDER the trail used
             (comet mode is order-dependent, so the caller passes the comet order).
-        big: the finished stack (BGR uint8) -- both the detection reference and
-            the image that gets painted. Whatever the caller built (plain or comet)
+        big: the finished stack (BGR, 8-bit or 16-bit). Specks are found on an 8-bit
+            view of it and painted out on the picture itself, at its own depth. Whatever the caller built (plain or comet)
             is what comes back, dots gone; nothing is re-stacked.
         fg_mask: grayscale foreground mask (HxW uint8) or None.
         read_frame: callable(path) -> BGR uint8 image (robust reader from caller).
@@ -713,7 +728,7 @@ def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
             write one -- it is only built when a foreground mask exists.
 
     Returns:
-        cleaned stack (BGR uint8) -- the caller's own stack with the specks painted
+        cleaned stack (same depth as `big`) -- the caller's own stack with the specks painted
         out.
 
     Raises:
@@ -721,6 +736,10 @@ def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
     """
     import os
     H, W = big.shape[:2]
+    # Every threshold in this module is on the 0-255 scale, and the frames are read at
+    # 8 bits. A 16-bit stack is therefore JUDGED as the same picture at 8 bits (the
+    # conversion the app uses to save 8-bit) and PAINTED at 16.
+    view = as_8bit(big)
     paths = [os.path.join(cleaned_dir, n) for n in names]
 
     print("  finding hot pixels and colored specks...", flush=True)
@@ -737,9 +756,8 @@ def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
         pass
 
     # Every dot that will be judged, found once and reused by both tests.
-    from modules import step_timer
     with step_timer.step("dots.blob_candidates"):
-        cand = _blob_candidates(big)
+        cand = _blob_candidates(view)
     pts = cand[1]
     with step_timer.step("dots.sky_motion"):
         motion = _sky_motion(paths, read_frame, (H, W))
@@ -766,11 +784,11 @@ def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
         print(f"  rebuilt hot-pixel map: {int((run_map > 0).sum())} px marked",
               flush=True)
 
-    fleck_ids = _flecks(pts, peak, evidence, big)
+    fleck_ids = _flecks(pts, peak, evidence, view)
     print(f"  {len(pts)} dots judged: {len(fleck_ids)} are strongly coloured one-off "
           f"flecks (the sky's rotation does not account for them)", flush=True)
     with step_timer.step("dots.judge"):
-        allmap = _detect_map(big, sample, run_map=run_map, cand=cand,
+        allmap = _detect_map(view, sample, run_map=run_map, cand=cand,
                              fleck_ids=fleck_ids)
     allmap = _foreground_guard(allmap, fg_mask, H, W)
     # First, clumps: pieces that the 1px growth below will merge into one big shape
@@ -789,7 +807,7 @@ def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
     # away, and an over-grown patch is visible even when the fill is perfect.
     allmap = cv2.dilate(allmap, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
     allmap = _drop_oversize(allmap)
-    allmap = _drop_not_brighter(big, allmap)
+    allmap = _drop_not_brighter(view, allmap)
     with step_timer.step("dots.fill"):
         out, n_specks, n_lifted = _fill_specks(big, allmap)
     print(f"  removing {n_specks} specks ({n_lifted} needed lifting to sky level)",
@@ -808,6 +826,7 @@ def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
     # Bruce's 6D sequence) while a genuinely dim filled pixel elsewhere in the same
     # blob would have gone unnoticed. This looks at every filled pixel instead.
     _t_check = time.perf_counter()
+    per_level = 257 if out.dtype == np.uint16 else 1     # one 8-bit level at this depth
     nn, ll, ss, cc = cv2.connectedComponentsWithStats((allmap > 0).astype(np.uint8), 8)
     holes = 0
     for i in range(1, nn):
@@ -821,7 +840,7 @@ def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
         vals = out[y:y + bh, x:x + bw][sub].max(axis=1)
         # dark scenery is not a hole (see _FG_FRAC): judge only the sky-side pixels
         judged = vals[vals >= _FG_FRAC * float(sky.max())]
-        if judged.size and int(judged.min()) < int(sky.max()) - 8:
+        if judged.size and int(judged.min()) < int(sky.max()) - 8 * per_level:
             holes += 1
     step_timer.add("dots.self_check", time.perf_counter() - _t_check)
     print(f"  speck removal done (spots left darker than their surroundings, "

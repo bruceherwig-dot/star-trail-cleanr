@@ -34,6 +34,8 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 
+from modules.sky_dots import as_8bit
+
 # ── numbers that are properties of the physics, not of one camera ──────────────
 MIN_PEAK = 100          # a hit saturates; a flash dimmer than this is not what we hunt
 MAX_BLOB_AREA = 60      # px: bigger than this is not a speck (stars are 3-40 px)
@@ -93,6 +95,20 @@ def chan_max(img):
     on a 24 MP frame, with the identical result)."""
     b, g, r = cv2.split(img)
     return cv2.max(cv2.max(b, g), r)
+
+
+def _lower_deep(stack, view, low):
+    """Carry an 8-bit repair onto the real stack. `view` is the 8-bit picture the repair
+    judged and `low` is that picture after lowering. For an 8-bit stack `low` IS the
+    answer. For a 16-bit stack only the values the repair actually lowered are written
+    (on the 16-bit scale); every other value keeps its full precision. Writing 8-bit
+    numbers straight into a 16-bit picture painted nearly black squares."""
+    if stack.dtype != np.uint16:
+        return low
+    out = stack.copy()
+    changed = low < view
+    out[changed] = low[changed].astype(np.uint16) * 257
+    return out
 
 
 # ── per-flag measurements ─────────────────────────────────────────────────────
@@ -626,7 +642,8 @@ def repair_stack(stack, n_frames, read_frame, flags, defects, threads=4, progres
         sequence). NEVER 'every bright pixel in the window': on an overexposed ground that
         painted black squares into bright rock.
     """
-    out = stack.copy()
+    view = as_8bit(stack)           # judged at 8 bits, like the frames it is rebuilt from
+    out = view.copy()
     H, W = out.shape[:2]
     stats = {"flash_spots": 0, "defect_spots": 0, "pixels_changed": 0}
     by_cell = collections.OrderedDict()
@@ -646,7 +663,7 @@ def repair_stack(stack, n_frames, read_frame, flags, defects, threads=4, progres
     dy = np.array([d[1] for d in defects], int)
     stats["defect_spots"] = len(defects)
     if not by_cell and not len(defects):
-        return out, stats
+        return stack.copy(), stats
 
     gidx = {}
     for half, wins in groups.items():
@@ -743,20 +760,21 @@ def repair_stack(stack, n_frames, read_frame, flags, defects, threads=4, progres
         futs.pop(k - 2, None)
     pool.shutdown(wait=False)
 
-    gray = chan_max(stack)
-    stack_chroma = _chroma(stack)
+    gray = chan_max(view)
+    stack_chroma = _chroma(view)
     hidden = 0
     for g in gidx.values():
-        orig = stack[g["yy"], g["xx"]]
+        orig = view[g["yy"], g["xx"]]
         ok = _stands_out(gray, g["yy"], g["xx"], g["max"], orig)
         hidden += int((~ok).sum())
         np.minimum.at(out, (g["yy"][ok], g["xx"][ok]), g["max"][ok])
     if base is not None:
-        orig = stack[dyy, dxx]
+        orig = view[dyy, dxx]
         ok = _stands_out(gray, dyy, dxx, dmax, orig, stack_chroma)
         hidden += int((~ok).sum())
         np.minimum.at(out, (dyy[ok], dxx[ok]), dmax[ok])
     stats["hidden_not_repaired"] = hidden
+    out = _lower_deep(stack, view, out)
     stats["pixels_changed"] = int((out != stack).any(2).sum())
     return out, stats
 
@@ -872,12 +890,12 @@ def repair_ground(stack, n_frames, read_frame, ground, trail_cut=25, threads=4, 
     A spot sitting on a long bright line in the finished stack is a star trail crossing the
     ground's edge, not a speck: left alone (a yellow trail tip was cut once).
     """
-    out = stack.copy()
-    H, W = out.shape[:2]
+    H, W = stack.shape[:2]
     stats = {"ground_spots": 0, "on_a_trail": 0, "pixels_changed": 0}
     if ground is None or ground.bail or not ground.spots:
-        return out, stats
-    gray = chan_max(stack)
+        return stack.copy(), stats
+    view = as_8bit(stack)           # judged at 8 bits, like the frames
+    gray = chan_max(view)
     spots = []
     for x, y in ground.spots:
         if _object_length(gray, x, y) > trail_cut:
@@ -886,7 +904,7 @@ def repair_ground(stack, n_frames, read_frame, ground, trail_cut=25, threads=4, 
             spots.append((x, y))
     stats["ground_spots"] = len(spots)
     if not spots:
-        return out, stats
+        return stack.copy(), stats
     sx = np.array([s_[0] for s_ in spots], int)
     sy = np.array([s_[1] for s_ in spots], int)
     yy, xx = _window_index(sx, sy, GROUND_HALF, H, W)
@@ -899,7 +917,7 @@ def repair_ground(stack, n_frames, read_frame, ground, trail_cut=25, threads=4, 
         if img is not None and img.shape[:2] == (H, W):
             crops.append(img[yy, xx])
     if not crops:
-        return out, stats
+        return stack.copy(), stats
     base = np.percentile(np.stack(crops), 40, axis=0).astype(np.uint8)
     del crops
     wmax = np.zeros(yy.shape + (3,), np.uint8)
@@ -937,7 +955,9 @@ def repair_ground(stack, n_frames, read_frame, ground, trail_cut=25, threads=4, 
         crop[bad] = base[bad]
         wmax = np.maximum(wmax, crop)
     pool.shutdown(wait=False)
+    out = view.copy()
     np.minimum.at(out, (yy, xx), wmax)
+    out = _lower_deep(stack, view, out)
     stats["pixels_changed"] = int((out != stack).any(2).sum())
     return out, stats
 
