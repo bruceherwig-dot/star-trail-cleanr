@@ -6231,9 +6231,17 @@ class MainWindow(QMainWindow):
             return
         out = self._output_folder_for_workspace()
         if mask_np.any() and out:
-            mask_path = workspace_path(out, "foreground_mask.png")
-            from modules.io_safe import robust_imwrite
-            robust_imwrite(mask_path, mask_np)
+            # A folder we may not write to (macOS privacy block, locked folder,
+            # read-only drive) used to raise here: no message, editor closed,
+            # painting gone (Sentry PYTHON-1B).
+            try:
+                mask_path = workspace_path(out, "foreground_mask.png")
+                from modules.io_safe import robust_imwrite
+                if not robust_imwrite(mask_path, mask_np):
+                    raise OSError("the mask picture could not be saved")
+            except OSError as err:
+                self._mask_save_failed(out, err)
+                return
             self._mask_path = mask_path
         else:
             for old in (os.path.join(out, WORKSPACE_NAME, "foreground_mask.png") if out else "",
@@ -6245,6 +6253,31 @@ class MainWindow(QMainWindow):
                         pass
             self._mask_path = None
         self._update_mask_status()
+
+    def _mask_save_failed(self, out, err):
+        """Tell the user the mask was not saved, then bring the mask editor back.
+        The editor keeps its painting while hidden, so nothing is lost."""
+        import errno as _errno
+        if getattr(err, "errno", None) == _errno.ENOSPC:
+            title = "Drive is full"
+            text = (f"Your mask was not saved. The output drive is full.\n\n{out}\n\n"
+                    "Free up space, or pick a different Output Folder (Step 2).")
+        else:
+            title = "Cannot save the mask"
+            text = (f"Your mask was not saved. Star Trail CleanR cannot write to:\n\n{out}\n\n"
+                    "Pick a different Output Folder (Step 2), or check that this one "
+                    "is not locked or on a read-only drive.")
+            if sys.platform == "darwin":
+                text += ("\n\nOn a Mac, also check System Settings, Privacy & Security, "
+                         "Files & Folders, and allow Star Trail CleanR.")
+        text += ("\n\nYour painting is still in the mask editor. Fix the folder, "
+                 "then save the mask again.\n\n"
+                 f"(Detail: {type(err).__name__}: {err})")
+        QMessageBox.warning(self, title, text)
+        # The editor closes itself right after handing us the mask, so reopen it
+        # on the next turn of the event loop.
+        if self._mask_window is not None:
+            QTimer.singleShot(0, self._mask_window.show)
 
     # ── Run ──────────────────────────────────────────────────────────────────
 
