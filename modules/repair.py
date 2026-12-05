@@ -82,6 +82,8 @@ from . import step_timer as _step_timer
 import cv2
 import numpy as np
 
+from .box_mask import BoxMask
+
 
 # ── Tuning constants ──────────────────────────────────────────────────────────
 # PAD: pixels of context around each trail bounding box used for star tracking.
@@ -676,7 +678,7 @@ def repair_frame(frame: np.ndarray, mask: np.ndarray,
             are sky-color-filled. Both neighbors are still used wherever they are
             clean.
         polygon_segs: optional list of per-polygon binary masks (one per trail
-            arm or polygon). When provided, each segment is repaired independently
+            arm or polygon), each a BoxMask or a full-frame array. When provided, each segment is repaired independently
             with its own Star Bridge pass instead of merging all polygons into one
             connected-components analysis. Crossing-split arms are separate entries
             so each narrow arm is repaired independently.
@@ -735,12 +737,20 @@ def repair_frame(frame: np.ndarray, mask: np.ndarray,
     if polygon_segs is not None and len(polygon_segs) > 0:
         if debug_out is not None:
             debug_out["components"] = []
-        for _poly_i, seg_mask in enumerate(polygon_segs, start=1):
+        sheet = None      # one whole-frame mask, reused for every trail held small
+        for _poly_i, seg in enumerate(polygon_segs, start=1):
             _tm = time.perf_counter()
-            _seg_has_px = (seg_mask > 0).any()           # whole-frame mask test, once per trail piece
+            small = isinstance(seg, BoxMask)
+            # A small piece is checked as it is; a full-frame mask is scanned whole.
+            _seg_has_px = seg.any() if small else (seg > 0).any()
+            if _seg_has_px and small:
+                if sheet is None:
+                    sheet = np.zeros(seg.shape, seg.piece.dtype)
+                seg.paste(sheet)
             _addt("mask_checks_s", time.perf_counter() - _tm)
             if not _seg_has_px:
                 continue
+            seg_mask = sheet if small else seg
             # Thread a debug dict into each per-polygon pass and collect its one
             # component, so the run log records the fill method + cascade for EVERY
             # trail. This path used to drop all of it and log only timing (the reason
@@ -750,6 +760,8 @@ def repair_frame(frame: np.ndarray, mask: np.ndarray,
                                   neighbor_masks=neighbor_masks, combine=combine,
                                   debug_out=_sub_dbg,
                                   _timing_acc=_timing_acc, _single_component=True)
+            if small:
+                seg.clear(sheet)       # leave it empty for the next trail
             if _sub_dbg is not None:
                 for _comp in _sub_dbg.get("components", []):
                     _comp["polygon"] = _poly_i   # which detected polygon/arm this was

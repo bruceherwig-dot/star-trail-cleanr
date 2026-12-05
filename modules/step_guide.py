@@ -19,6 +19,11 @@ STEPS = {
         "Mapping what the AI first marked",
         "Builds a picture of the AI's raw detections for each frame, kept for the log and for the rescue steps.",
         {}),
+    "batch.trail_mask_store": (
+        "Memory used by the finished trail masks",
+        "Records how much memory the trail masks take, each held as its own small piece until repair.",
+        {"trail_masks": "trail masks held", "kilobytes_held": "kilobytes the small pieces take",
+         "kilobytes_if_full_frame": "kilobytes the same masks would take at full frame size"}),
     "batch.sky_trim_segments": (
         "Trimming outlines to the sky",
         "Cuts each trail outline back so it never reaches into the foreground, and drops outlines that end up empty.",
@@ -88,9 +93,14 @@ STEPS = {
         "Making a brightness picture",
         "Makes a one-colour brightness copy of the frame used to judge faint detections.",
         {"detections_in": "detections handed to this step"}),
+    "detect.mask_store": (
+        "Memory used by the AI's detections",
+        "Records how much memory the detections take, each held as its own small piece of the frame.",
+        {"detections": "detections kept", "kilobytes_held": "kilobytes the small pieces take",
+         "kilobytes_if_full_frame": "kilobytes the same detections would take at full frame size"}),
     "phantom.mask_build": (
         "Drawing each detection",
-        "Draws every AI detection as its own full-frame shape so they can be compared.",
+        "Draws a full-frame shape for any AI detection that is not already held as a small piece.",
         {"lean_one_at_a_time": "frames so large they were drawn one at a time to save memory"}),
     "phantom.mask_merge": (
         "Combining all detections into one picture",

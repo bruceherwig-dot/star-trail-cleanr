@@ -36,6 +36,7 @@ def _same(h, w, polys):
     for a, b in zip(ref_p, new_p):
         assert np.array_equal(np.asarray(a), np.asarray(b))
     for a, b in zip(ref_s, new_s):
+        b = b.full()      # the engine holds each mask as its small piece
         assert a.dtype == b.dtype and a.shape == b.shape and np.array_equal(a, b)
     return len(ref_p), len(polys)
 

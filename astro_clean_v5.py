@@ -160,6 +160,7 @@ from modules.detect_trails import (
     load_model, apply_sky_mask, filter_small_components
 )
 from modules import detect_pipeline as dp
+from modules.box_mask import BoxMask
 from modules import step_timer, step_guide
 from modules.static_filter_helpers import is_bright_trail_boxed, drop_rejected_segments
 from modules.trail_grouper import detection_props
@@ -183,6 +184,11 @@ def _raw_labeled_from_state(state, h, w):
     raw = np.zeros((h, w), dtype=np.uint8)
     for ri, pred in enumerate(state.raw_detections or []):
         label_id = min(ri + 1, 255)
+        small = dp._small_piece(pred, h, w)
+        if small is not None:                  # paint inside the detection's own box
+            piece, r0, c0 = small
+            raw[r0:r0 + piece.shape[0], c0:c0 + piece.shape[1]][piece] = label_id
+            continue
         try:
             bm = pred.mask.bool_mask
         except AttributeError:
@@ -2110,9 +2116,15 @@ def main():
             _tr = time.perf_counter()
             if frame_segs:
                 kept_segs, kept_corners = [], []
+                _sky = (sky_mask if sky_mask.shape == mask.shape
+                        else cv2.resize(sky_mask, (mask.shape[1], mask.shape[0]),
+                                        interpolation=cv2.INTER_NEAREST))
                 for _si, _seg in enumerate(frame_segs):
-                    _sm = apply_sky_mask(_seg, sky_mask)
-                    if (_sm > 0).any():
+                    _sm = _seg                       # an empty piece stays empty
+                    if _seg.piece.size:
+                        _sm = BoxMask(apply_sky_mask(_seg.piece, _sky[_seg.slices]),
+                                      _seg.r0, _seg.c0, _seg.shape)
+                    if _sm.any():
                         kept_segs.append(_sm)
                         if _si < len(frame_corners):
                             kept_corners.append(frame_corners[_si])
@@ -2124,8 +2136,9 @@ def main():
         # and clear their pixels from the mask so mask/segs/repair/export stay consistent.
         if args.streak_filter and streak_ceiling and frame_segs:
             from modules.star_streak import filter_segs
+            # The dev filter measures whole-frame masks, so draw them for it here.
             _ks, _kc, _dropped, _nred = filter_segs(
-                frame_segs, frame_corners, frames_8bit_all[i], streak_ceiling)
+                [_s.full() for _s in frame_segs], frame_corners, frames_8bit_all[i], streak_ceiling)
             if _dropped:
                 _keep_u = np.zeros(mask.shape, dtype=bool)
                 for _s in _ks:
@@ -2134,7 +2147,7 @@ def main():
                     mask[(_s > 0) & ~_keep_u] = 0
                 streak_dropped_total += len(_dropped)
                 streak_red_kept_total += _nred
-            frame_segs, frame_corners = _ks, _kc
+            frame_segs, frame_corners = [BoxMask.from_full(_s) for _s in _ks], _kc
 
         small_dbg = {} if dbg is not None else None
         if min_area_scaled > 0 and mask.max() > 0:
@@ -2148,6 +2161,12 @@ def main():
         raw_masks_all.append(raw_labeled if raw_labeled is not None
                              else np.zeros((h, w), dtype=np.uint8))
         segs_all.append(frame_segs)
+        if frame_segs:
+            step_timer.count("batch.trail_mask_store", "trail_masks", len(frame_segs))
+            step_timer.count("batch.trail_mask_store", "kilobytes_held",
+                             sum(_s.nbytes for _s in frame_segs) // 1024)
+            step_timer.count("batch.trail_mask_store", "kilobytes_if_full_frame",
+                             len(frame_segs) * mask.size // 1024)
         corners_all.append(frame_corners)
         if is_neighbor:
             print(f"  detecting neighbor: {fp.name}", flush=True)
@@ -2386,7 +2405,7 @@ def main():
                     if not (seg > 0).any():
                         continue
                     masks_all[i] = np.maximum(masks_all[i], seg)
-                    segs_all[i].append(seg)
+                    segs_all[i].append(BoxMask.from_full(seg))
                     corners_all[i].append(corners)
                     n_movers += 1
                     entry["rescued"].append({

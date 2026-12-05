@@ -86,15 +86,18 @@ def _isolate(d):
     back a restore function. The module writes into the user's own app folder,
     which a test must never touch."""
     saved = (usage_report._APP_DIR, usage_report._INSTALL_ID_FILE,
-             usage_report._LAST_VERSION_FILE, usage_report._UPDATER_MARKER)
+             usage_report._LAST_VERSION_FILE, usage_report._UPDATER_MARKER,
+             usage_report._UPDATE_SKIPS_FILE)
     usage_report._APP_DIR = d
     usage_report._INSTALL_ID_FILE = os.path.join(d, "id.txt")
     usage_report._LAST_VERSION_FILE = os.path.join(d, "last_version.txt")
     usage_report._UPDATER_MARKER = os.path.join(d, "updater_engaged.txt")
+    usage_report._UPDATE_SKIPS_FILE = os.path.join(d, "update_skips.json")
 
     def restore():
         (usage_report._APP_DIR, usage_report._INSTALL_ID_FILE,
-         usage_report._LAST_VERSION_FILE, usage_report._UPDATER_MARKER) = saved
+         usage_report._LAST_VERSION_FILE, usage_report._UPDATER_MARKER,
+         usage_report._UPDATE_SKIPS_FILE) = saved
     return restore
 
 
@@ -165,3 +168,82 @@ def test_telemetry_cannot_break_an_update():
         usage_report.note_updater_engaged()      # must not raise
     finally:
         restore()
+
+
+# ---- "not now" to an offered update (schema 5, added 2026-11-30) ----------------------
+
+def test_no_skip_means_no_skip_fields():
+    with tempfile.TemporaryDirectory() as d:
+        restore = _isolate(d)
+        try:
+            p = usage_report.build_payload({"app_version": "3.17"})
+            assert "update_skips" not in p and "update_skipped_version" not in p
+        finally:
+            restore()
+
+
+def test_each_not_now_adds_to_the_running_total():
+    with tempfile.TemporaryDirectory() as d:
+        restore = _isolate(d)
+        try:
+            usage_report.note_update_skipped("v3.18-beta")
+            usage_report.note_update_skipped("v3.19-beta")
+            p = usage_report.build_payload({"app_version": "3.17"})
+            assert p["update_skips"] == 2
+            assert p["update_skipped_version"] == "v3.19-beta"
+            # A running total: the next report still carries it.
+            p2 = usage_report.build_payload({"app_version": "3.17"})
+            assert p2["update_skips"] == 2
+            assert p["schema"] >= 5
+        finally:
+            restore()
+
+
+def test_a_damaged_skip_file_is_ignored():
+    with tempfile.TemporaryDirectory() as d:
+        restore = _isolate(d)
+        try:
+            with open(usage_report._UPDATE_SKIPS_FILE, "w") as f:
+                f.write("{not json")
+            p = usage_report.build_payload({"app_version": "3.17"})
+            assert "update_skips" not in p
+            usage_report.note_update_skipped("v3.18-beta")   # starts over, no raise
+            assert usage_report._read_update_skips() == (1, "v3.18-beta")
+        finally:
+            restore()
+
+
+def test_noting_a_skip_can_never_stop_the_app():
+    restore = _isolate("/nonexistent-path-that-cannot-be-created\x00/x")
+    try:
+        usage_report.note_update_skipped("v3.18-beta")     # must not raise
+    finally:
+        restore()
+
+
+def test_noting_a_skip_sends_nothing():
+    """The skip is only written locally. It leaves the machine only inside the
+    usage report, which the app sends only to people who opted in."""
+    sent = []
+    orig = usage_report._post
+    usage_report._post = lambda *a, **k: sent.append(a)
+    with tempfile.TemporaryDirectory() as d:
+        restore = _isolate(d)
+        try:
+            usage_report.note_update_skipped("v3.18-beta")
+        finally:
+            restore()
+            usage_report._post = orig
+    assert not sent
+
+
+def test_both_not_now_paths_in_the_app_record_the_skip():
+    """Continue on the startup update window and closing the orange banner are
+    the two ways to decline; each must record it right where it saves the
+    dismissed release."""
+    from pathlib import Path
+    src = (Path(__file__).parent.parent / "star_trail_cleanr.py").read_text(encoding="utf-8")
+    blocks = src.split('SETTINGS.setValue("dismissed_update_tag"')[1:]
+    assert len(blocks) == 2, "expected exactly two places that save a declined update"
+    for b in blocks:
+        assert "note_update_skipped(" in b[:400], "a decline path does not record the skip"

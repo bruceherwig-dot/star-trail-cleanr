@@ -180,6 +180,13 @@ def _pred_to_mask(pred, h, w):
     # so the filled pixels are identical; only the container changes, and we
     # fill 255 directly instead of filling 1.0 and scaling afterwards.
     _m = pred.mask
+    piece = getattr(_m, "box_piece", None)
+    if piece is not None and _m.full_shape == (h, w):
+        # Held small (our own tiled detections): draw the one full-frame mask asked for.
+        arr = np.zeros((h, w), np.uint8)
+        r0, c0 = _m.origin
+        arr[r0:r0 + piece.shape[0], c0:c0 + piece.shape[1]][piece] = 255
+        return arr
     seg_poly = getattr(_m, "segmentation", None)
     if seg_poly:
         try:
