@@ -52,6 +52,7 @@ import numpy as np
 from skimage.measure import label as sklabel, regionprops as skregionprops
 
 from .io_safe import robust_imread
+from .box_mask import BoxMask
 from . import step_timer as _st
 from .crossing_splitter import split_crossing, has_crossing_evidence
 from .crossing_peel import peel_split
@@ -217,7 +218,7 @@ class PipelineState:
     det_list: list[Any] = field(default_factory=list)         # filtered detection props
     groups: list[Any] = field(default_factory=list)           # grouped detection indices
     polygons: list[Any] = field(default_factory=list)         # fitted trail polygon corner sets
-    polygon_segs: list[Any] = field(default_factory=list)     # per-polygon binary masks (1 per polygon, for repair + MaskViewR)
+    polygon_segs: list[Any] = field(default_factory=list)     # one BoxMask per polygon (small piece + position), for repair
     final_mask: Optional[np.ndarray] = None                   # output mask
     star_dropped: list[Any] = field(default_factory=list)     # pieces the star-size rule dropped (bbox + coords), for the mover rescue
     stage_seconds: dict = field(default_factory=dict)         # {stage_name: seconds} for timing reporting
@@ -808,10 +809,11 @@ def _polys_and_segs_deduped(polygons: list, h: int, w: int):
     redundant same-trail fragments so repair runs once per real trail AND the
     viewer shows one outline per trail.
 
-    Returns (kept_polygons, kept_segs): index-aligned lists, one uint8 mask
-    (255=trail) per kept polygon. Star Bridge repair morphs each segment
-    independently (repair_frame's polygon_segs path), and MaskViewR outlines each
-    kept polygon, so what you see equals what gets repaired.
+    Returns (kept_polygons, kept_segs): index-aligned lists, one BoxMask
+    (255=trail, only the polygon's own box is held) per kept polygon. Star Bridge
+    repair morphs each segment independently (repair_frame's polygon_segs path),
+    and MaskViewR outlines each kept polygon, so what you see equals what gets
+    repaired.
 
     De-dup: a polygon that sits >=90% INSIDE a BIGGER polygon of similar angle is
     a redundant piece of the same trail (the detector produced an extra fragment
@@ -829,24 +831,31 @@ def _polys_and_segs_deduped(polygons: list, h: int, w: int):
     full-frame mask per polygon: two lines took 6.3 of this function's 7.2 seconds
     on 6 busy RAW frames (554 polygons, measured 2026-11-17). A filled polygon
     cannot reach outside the bounding box of its own corners, so everything
-    outside the box is zero and the counts are the same. The masks returned are
-    still full-frame with the same pixels. The old version is kept above as
+    outside the box is zero and the counts are the same. The masks returned hold
+    the same pixels as before, cut to that box. The old version is kept above as
     _polys_and_segs_deduped_reference, the definition the tests compare against
     (tests/test_polys_segs_dedupe_box.py).
     """
     segs = []
     boxes = []     # (y0, y1, x0, x1) inclusive, clipped to the frame; None if wholly outside it
+    # One whole-frame drawing sheet, reused. Each polygon is drawn on it exactly as
+    # before, its box is copied out and the box is wiped.
+    sheet = np.zeros((h, w), dtype=np.uint8)
     for corners in polygons:
-        seg = np.zeros((h, w), dtype=np.uint8)
         pts = np.asarray(corners, dtype=np.int32).reshape(-1, 1, 2)
-        cv2.fillPoly(seg, [pts], 255)
-        segs.append(seg)
+        cv2.fillPoly(sheet, [pts], 255)
         # One pixel of margin on every side: cheap insurance, never a loss.
         bx0 = max(0, int(pts[:, 0, 0].min()) - 1)
         bx1 = min(w - 1, int(pts[:, 0, 0].max()) + 1)
         by0 = max(0, int(pts[:, 0, 1].min()) - 1)
         by1 = min(h - 1, int(pts[:, 0, 1].max()) + 1)
-        boxes.append(None if (bx0 > bx1 or by0 > by1) else (by0, by1, bx0, bx1))
+        box = None if (bx0 > bx1 or by0 > by1) else (by0, by1, bx0, bx1)
+        boxes.append(box)
+        if box is None:
+            segs.append(BoxMask(np.zeros((0, 0), np.uint8), 0, 0, (h, w)))
+        else:
+            segs.append(BoxMask(sheet[by0:by1 + 1, bx0:bx1 + 1].copy(), by0, bx0, (h, w)))
+            sheet[by0:by1 + 1, bx0:bx1 + 1] = 0
 
     n = len(segs)
     if n < 2:
@@ -860,7 +869,7 @@ def _polys_and_segs_deduped(polygons: list, h: int, w: int):
             bboxes.append(None)
             continue
         by0, by1, bx0, bx1 = box
-        sub = seg[by0:by1 + 1, bx0:bx1 + 1] > 0
+        sub = seg.piece > 0
         area = int(sub.sum())
         areas.append(area)
         if area == 0:
@@ -902,8 +911,9 @@ def _polys_and_segs_deduped(polygons: list, h: int, w: int):
             c1 = max(ci1, cj1); c2 = min(ci2, cj2)
             if r1 > r2 or c1 > c2:
                 continue  # bboxes do not overlap -> not contained
-            inter = int(((segs[i][r1:r2 + 1, c1:c2 + 1] > 0)
-                         & (segs[j][r1:r2 + 1, c1:c2 + 1] > 0)).sum())
+            si, sj = segs[i], segs[j]
+            inter = int(((si.piece[r1 - si.r0:r2 + 1 - si.r0, c1 - si.c0:c2 + 1 - si.c0] > 0)
+                         & (sj.piece[r1 - sj.r0:r2 + 1 - sj.r0, c1 - sj.c0:c2 + 1 - sj.c0] > 0)).sum())
             if inter / areas[i] >= _SEG_MERGE_CONTAINMENT:
                 parent[_find(i)] = _find(j)
                 break
@@ -920,7 +930,7 @@ def _polys_and_segs_deduped(polygons: list, h: int, w: int):
         keep = max(members, key=lambda k: areas[k])
         for k in members:
             if k != keep:
-                segs[keep] = np.maximum(segs[keep], segs[k])  # fold pixels in (coverage preserved)
+                segs[keep] = segs[keep].union(segs[k])         # fold pixels in (coverage preserved)
                 keep_flags[k] = False                          # drop the redundant fragment + its outline
     kept_polygons = [polygons[i] for i in range(n) if keep_flags[i]]
     kept_segs = [segs[i] for i in range(n) if keep_flags[i]]
@@ -2235,11 +2245,14 @@ def stage_ground_filter(state: PipelineState, cfg: StageConfig,
         return state
     keep = [i for i in range(len(polys)) if i not in set(drop)]
     kept_union = np.zeros(state.final_mask.shape[:2], dtype=bool)
-    for i in keep:
-        kept_union |= segs[i] > 0
     dropped_only = np.zeros_like(kept_union)
-    for i in drop:
-        dropped_only |= segs[i] > 0
+    for target, which in ((kept_union, keep), (dropped_only, drop)):
+        for i in which:
+            seg = segs[i]
+            if isinstance(seg, BoxMask):
+                target[seg.slices] |= seg.piece > 0
+            else:
+                target |= seg > 0
     dropped_only &= ~kept_union
     state.final_mask[dropped_only] = 0
     state.polygons = [polys[i] for i in keep]

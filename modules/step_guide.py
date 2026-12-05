@@ -19,6 +19,11 @@ STEPS = {
         "Mapping what the AI first marked",
         "Builds a picture of the AI's raw detections for each frame, kept for the log and for the rescue steps.",
         {}),
+    "batch.trail_mask_store": (
+        "Memory used by the finished trail masks",
+        "Records how much memory the trail masks take, each held as its own small piece until repair.",
+        {"trail_masks": "trail masks held", "kilobytes_held": "kilobytes the small pieces take",
+         "kilobytes_if_full_frame": "kilobytes the same masks would take at full frame size"}),
     "batch.sky_trim_segments": (
         "Trimming outlines to the sky",
         "Cuts each trail outline back so it never reaches into the foreground, and drops outlines that end up empty.",

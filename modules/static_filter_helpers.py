@@ -22,6 +22,8 @@ batch.drop_rejected_polygons), with what they decided.
 import cv2
 import numpy as np
 
+from .box_mask import BoxMask
+
 
 def is_bright_trail_boxed(comp_crop, box, img_bgr, ratio_threshold, pad=12):
     """(is_bright, ratio): do the component's pixels stand out from the sky around them?
@@ -81,7 +83,7 @@ def _corner_box(corner_list, h, w):
 def drop_rejected_segments(segs, corners, removed, stats=None):
     """Remove the outlines the static filter mostly erased.
 
-    segs: one full-frame mask per outline; corners: the outline corner lists, in the same
+    segs: one mask per outline (a BoxMask, or a full-frame array); corners: the outline corner lists, in the same
     order (one may be missing at the end); removed: True where the static filter removed
     pixels. An outline is dropped when half or more of its pixels were removed.
     Returns (kept_segs, kept_corners, number_dropped).
@@ -105,7 +107,14 @@ def drop_rejected_segments(segs, corners, removed, stats=None):
         H, W = removed.shape[:2]
     for j, seg in enumerate(segs):
         drop = False
-        if rows.size:
+        if rows.size and isinstance(seg, BoxMask):
+            # Held small: everything outside its piece is zero, so count inside it.
+            n_boxed += 1
+            px = int(np.count_nonzero(seg.piece))
+            if px:
+                overlap = int(np.count_nonzero((seg.piece > 0) & removed[seg.slices]))
+                drop = overlap * 2 >= px
+        elif rows.size:
             box = _corner_box(corners[j], H, W) if j < len(corners) else None
             fast = box is not None and seg.dtype == np.uint8 and seg.ndim == 2
             if fast:
