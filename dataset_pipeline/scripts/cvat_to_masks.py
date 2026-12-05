@@ -10,9 +10,14 @@ and analysis. This is the "pull reviewed CVAT polygons -> training masks" step.
 
 For each task (see TASK_CONFIG below):
   - Fetches reviewed polygon annotations from CVAT (first N frames per decided count)
-  - Drops polygons < 60px long-axis unless they contain red pixels (nav light)
-  - Renders surviving polygons to binary mask PNGs
+  - Renders EVERY reviewed polygon to binary mask PNGs, whatever its size or colour
   - Saves per-frame polygon metadata JSON (long_axis, angle_deg, is_red, tile_count)
+  - Counts reviewed polygons against drawn ones and fails the run on any shortfall
+  - Lists what it does not export (non-polygon marks, polygons past the frame limit)
+
+Never add a size or colour filter here. A reviewed polygon is a confirmed trail; leaving
+one out of the mask teaches the model that the trail is empty sky (the old 60 px rule did
+that to about 4,000 polygons in the v5/v6 data).
 
 How to run
 ----------
@@ -25,7 +30,7 @@ external drive, so that drive must be mounted.
 
 Output on T7:
   labels/task_<id>/masks/<stem>.png        (binary 0/255 mask, one per frame with polygons)
-  labels/task_<id>/poly_meta/<stem>.json   (list of kept polygons + their measurements)
+  labels/task_<id>/poly_meta/<stem>.json   (list of polygons + their measurements)
 """
 
 import base64
@@ -50,7 +55,6 @@ T7_IMAGES = Path("/Volumes/T7 Shield/AI Projects/Star Trail CleanR/star trail im
 
 TILE_SIZE = 640
 OVERLAP   = 0.2
-MIN_LONG_AXIS = 60   # drop polygons shorter than this (unless red)
 
 # Task ID → (image folder name on T7, max frames to use)
 # v5 retrain DATASETS (full frames). Folder is under "star trail images" unless it's an
@@ -119,7 +123,7 @@ def long_axis(points):
 
     `points` is CVAT's flat [x0, y0, x1, y1, ...] vertex list. Measures the
     maximum distance between any two vertices, which for a thin trail polygon is
-    effectively its length. Used by the < MIN_LONG_AXIS drop filter.
+    effectively its length. Recorded in the metadata only; it filters nothing.
     """
     xs = points[0::2]; ys = points[1::2]
     pts = list(zip(xs, ys))
@@ -216,14 +220,12 @@ def process_task(task_id):
     Looks up the task's image folder and frame cap from TASK_CONFIG, then:
       - finds the task's job and the first `max_frames` frame filenames
       - pulls all polygon annotations and groups them by frame index
-      - for each frame, applies the drop filter (short polygons that aren't red),
-        renders the survivors into one binary mask, and records per-polygon
-        metadata (cvat_id, long_axis, angle_deg, is_red, tile_count)
-      - writes masks/<stem>.png (only if any polygon survived) and
-        poly_meta/<stem>.json under labels/task_<id>/ on T7
+      - for each frame, renders every polygon into one binary mask and records
+        per-polygon metadata (cvat_id, long_axis, angle_deg, is_red, tile_count)
+      - writes masks/<stem>.png and poly_meta/<stem>.json under labels/task_<id>/ on T7
 
-    Progress (frames processed, kept/dropped counts) is printed on one line.
-    Returns nothing; missing image folder just prints a note and returns early.
+    Progress (frames processed, polygons drawn) is printed on one line.
+    Returns a summary dict; a missing image folder prints a note and returns None.
     """
     folder_name, max_frames = TASK_CONFIG[task_id]
     img_dir = Path(folder_name) if Path(folder_name).is_absolute() else T7_IMAGES / folder_name
@@ -240,6 +242,7 @@ def process_task(task_id):
     # Get job
     jobs   = cvat_get(f"/api/jobs?task_id={task_id}")
     job_id = jobs["results"][0]["id"]
+    job_count = len(jobs["results"])     # only the first job is read; main() fails on more
 
     # Get frame filenames
     meta_data    = cvat_get(f"/api/jobs/{job_id}/data/meta")
@@ -250,12 +253,22 @@ def process_task(task_id):
     ann    = cvat_get(f"/api/jobs/{job_id}/annotations")
     shapes = ann.get("shapes", [])
 
-    # Group shapes by frame index (within the cap)
+    # Group polygons by frame index, and count everything that will not be exported
     by_frame = {}
+    other_marks = {}
+    past_limit = 0
     for s in shapes:
         if s.get("type") != "polygon":
+            kind = str(s.get("type"))
+            other_marks[kind] = other_marks.get(kind, 0) + 1
+            continue
+        if s["frame"] >= len(frames_to_use):
+            past_limit += 1
             continue
         by_frame.setdefault(s["frame"], []).append(s)
+    if ann.get("tracks"):
+        other_marks["track"] = len(ann["tracks"])
+    reviewed = sum(len(v) for v in by_frame.values())
 
     # Collapse to one entry per frame STEM, merging duplicate jpg/tif twins of the same
     # shot. Stroudt's keeps both a .jpg and a pixel-identical .tif in CVAT, and trails
@@ -292,7 +305,8 @@ def process_task(task_id):
             if cur is None or ext_pref[e] < ext_pref[cur.suffix.lower()]:
                 src_index[key] = p
 
-    kept = dropped = 0
+    drawn = 0
+    off_picture = []
     frames_with_polys = 0
     masks_written = 0
     source_missing = []
@@ -313,15 +327,13 @@ def process_task(task_id):
 
         for s in polys:
             pts   = s["points"]
-            la    = long_axis(pts)
-            red   = is_red(pts, img)
-
-            # Drop filter
-            if la < MIN_LONG_AXIS and not red:
-                dropped += 1
+            xs, ys = pts[0::2], pts[1::2]
+            if max(xs) < 0 or max(ys) < 0 or min(xs) >= w or min(ys) >= h:
+                off_picture.append(s["id"])   # nothing would be drawn -> counted as a shortfall
                 continue
 
-            kept += 1
+            la    = long_axis(pts)
+            red   = is_red(pts, img)
             angle  = poly_angle(pts)
             tc     = tile_count(pts, w, h)
 
@@ -340,21 +352,23 @@ def process_task(task_id):
                 "tile_count": tc,
             })
 
-        if mask_out.any():
-            cv2.imwrite(str(out_masks / f"{stem}.png"), mask_out)
+        if mask_out.any() and cv2.imwrite(str(out_masks / f"{stem}.png"), mask_out):
             masks_written += 1
+            drawn += len(poly_meta)      # counted only once the mask is really on disk
         (out_meta / f"{stem}.json").write_text(json.dumps(poly_meta, indent=2))
 
         sys.stdout.write(
             f"\r  Task {task_id} — frame {si+1}/{len(stem_order)} "
-            f"kept {kept} dropped {dropped}    "
+            f"polygons drawn {drawn}    "
         )
         sys.stdout.flush()
 
-    print(f"\r  Task {task_id} done — {kept} kept, {dropped} dropped, "
+    print(f"\r  Task {task_id} done — {drawn} of {reviewed} reviewed polygons drawn, "
           f"{masks_written} masks, {len(source_missing)} source-missing ({out_masks})")
     return {"task": task_id, "frames_with_polys": frames_with_polys,
-            "masks_written": masks_written, "source_missing": source_missing}
+            "masks_written": masks_written, "source_missing": source_missing,
+            "reviewed": reviewed, "drawn": drawn, "off_picture": off_picture,
+            "past_limit": past_limit, "other_marks": other_marks, "job_count": job_count}
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -362,13 +376,14 @@ def process_task(task_id):
 def main():
     """Run the export for every task in TASK_CONFIG (in ascending task-id order).
 
-    Prints a header with the output root and drop threshold, then calls
+    Prints a header with the output root, then calls
     process_task() per task, catching and printing any per-task error so one bad
-    task doesn't abort the rest.
+    task doesn't abort the rest. Exits 1 if any task produced nothing, any source
+    image is missing, any reviewed polygon was not drawn, or a task has a second job.
     """
     print("cvat_to_masks.py — building training masks from CVAT")
     print(f"Output root: {T7_LABELS}")
-    print(f"Drop threshold: < {MIN_LONG_AXIS}px (unless red)")
+    print("Every reviewed polygon is exported (no size or colour filter)")
     print("=" * 60)
 
     summaries = []
@@ -404,8 +419,29 @@ def main():
         print("Fix the source-folder mapping before tiling -- otherwise those frames are lost.")
     else:
         print("OK: every reviewed frame matched a source image. No silent drops.")
+
+    short = [s for s in summaries if s["drawn"] != s["reviewed"]]
+    total_reviewed = sum(s["reviewed"] for s in summaries)
+    total_drawn = sum(s["drawn"] for s in summaries)
+    print(f"\nPOLYGONS: {total_drawn} drawn of {total_reviewed} reviewed")
+    for s in short:
+        off = s["off_picture"]
+        print(f"FAIL: task {s['task']}: {s['reviewed'] - s['drawn']} reviewed polygon(s) NOT drawn"
+              + (f"; off the picture, CVAT ids {off[:5]}" if off else ""))
+    split = [s["task"] for s in summaries if s["job_count"] > 1]
+    if split:
+        print(f"FAIL: task(s) with more than one job (only the first was read): {split}")
+
+    # ── listed, not failed: marks this export does not take ──
+    for s in summaries:
+        if s["other_marks"]:
+            marks = ", ".join(f"{n} {kind}" for kind, n in sorted(s["other_marks"].items()))
+            print(f"NOT EXPORTED: task {s['task']}: non-polygon marks: {marks}")
+        if s["past_limit"]:
+            print(f"NOT EXPORTED: task {s['task']}: {s['past_limit']} polygon(s) past its frame limit")
+
     print("\nDone.")
-    if skipped or problems:
+    if skipped or problems or short or split:
         sys.exit(1)
 
 

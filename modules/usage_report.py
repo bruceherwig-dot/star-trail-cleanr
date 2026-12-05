@@ -30,7 +30,7 @@ import urllib.request
 import uuid
 
 ENDPOINT = "https://api.startrailcleanr.com/collect.php"
-SCHEMA_VERSION = 4          # 3 adds previous_version / updated_via; 4 adds stage_seconds / batches / cpu_cores / ram_gb
+SCHEMA_VERSION = 5          # 3 adds previous_version / updated_via; 4 adds stage_seconds / batches / cpu_cores / ram_gb; 5 adds update_skips / update_skipped_version
 _TIMEOUT_S = 8
 
 _APP_DIR = os.path.join(os.path.expanduser("~"), ".star_trail_cleanr")
@@ -43,6 +43,11 @@ _DEV_EXCLUDE_MARKER = os.path.join(_APP_DIR, ".dev_telemetry_exclude")
 _LAST_VERSION_FILE = os.path.join(_APP_DIR, "last_version.txt")
 _UPDATER_MARKER = os.path.join(_APP_DIR, "updater_engaged.txt")
 _UPDATER_WINDOW_S = 7 * 24 * 3600
+# How many times this install said "not now" to an offered update, and the
+# newest version it turned down. Added 2026-11-30 after a MacBook Air crashed on
+# v2.94, about 20 releases behind, and nothing could tell us whether it had been
+# offered the updates and declined them.
+_UPDATE_SKIPS_FILE = os.path.join(_APP_DIR, "update_skips.json")
 
 # Shared secret: baked at build time by CI (gitignored `_collect_config.py`).
 # Absent when running from source, where we fall back to the local dev file.
@@ -113,6 +118,32 @@ def note_updater_engaged():
         pass
 
 
+def note_update_skipped(tag):
+    """Record that the user said "not now" to an offered update (Continue on the
+    startup update window, or closing the orange banner). Kept in the user's
+    own app folder; it only leaves the machine inside the anonymous usage
+    report, which is sent only to people who opted in. Silent on any failure:
+    a note about telemetry must never stop the app from opening."""
+    try:
+        count = _read_update_skips()[0] + 1
+        os.makedirs(_APP_DIR, exist_ok=True)
+        with open(_UPDATE_SKIPS_FILE, "w") as f:
+            json.dump({"count": count, "latest": str(tag or "")}, f)
+    except Exception:
+        pass
+
+
+def _read_update_skips():
+    """(times skipped, newest version skipped) for this install; (0, '') when
+    it never skipped or the file cannot be read."""
+    try:
+        with open(_UPDATE_SKIPS_FILE) as f:
+            d = json.load(f)
+        return max(0, int(d.get("count", 0))), str(d.get("latest", "") or "")
+    except Exception:
+        return 0, ""
+
+
 def _version_change(current):
     """How this install got to the version it is running now.
 
@@ -169,6 +200,12 @@ def build_payload(facts):
     if previous:
         payload["previous_version"] = previous
         payload["updated_via"] = via
+    skips, skipped = _read_update_skips()
+    if skips:
+        # Running total for this install, not since the last report: read the
+        # newest report per install to get its count.
+        payload["update_skips"] = skips
+        payload["update_skipped_version"] = skipped
     return payload
 
 
