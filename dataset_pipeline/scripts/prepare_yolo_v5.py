@@ -29,6 +29,8 @@ WHAT IT READS  (everything on the T7 Shield drive)
 WHAT IT WRITES  ->  dataset_v5/base/
   images/<tile>.png        one PNG per kept tile
   labels/<tile>.txt        YOLO-seg label ("0 x1 y1 ..." normalized; empty for negatives)
+                           A negative holds NO trail pixels at all. A tile with trail
+                           too faint to outline is left out, never labelled empty.
   manifest.json            one record per tile: name, task, frame stem, tile origin
                            (x1,y1) in the FULL frame, positive flag, trail-pixel count.
                            The (task, stem, x1, y1) key is what the dedup step uses.
@@ -57,7 +59,6 @@ T7_OUT    = T7_ROOT / "dataset_v5" / "base"
 
 TILE_SIZE    = 640
 OVERLAP      = 0.2
-MIN_TRAIL_PX = 50    # a tile is "positive" if it holds at least this many trail pixels
 NEG_RATIO    = 2     # keep up to NEG_RATIO x (positive tiles) negatives per frame
 NEG_MIN      = 3
 SEED         = 42
@@ -149,7 +150,7 @@ def tile_task(task_id, img_out, lbl_out, manifest, rng):
     img_dir  = Path(folder) if Path(folder).is_absolute() else T7_IMAGES / folder
     mask_dir = T7_LABELS / f"task_{task_id}" / "masks"
 
-    summ = {"task": task_id, "frames": 0, "pos": 0, "neg": 0,
+    summ = {"task": task_id, "frames": 0, "pos": 0, "neg": 0, "left_out": 0,
             "source_missing": [], "shape_mismatch": []}
 
     if not mask_dir.exists():
@@ -187,21 +188,24 @@ def tile_task(task_id, img_out, lbl_out, manifest, rng):
             tile_mask = mask[y1:y2, x1:x2]
             trail_px  = int(np.count_nonzero(tile_mask))
             name = f"task{task_id:02d}_{stem}_x{x1}y{y1}"
-            (pos if trail_px >= MIN_TRAIL_PX else neg).append(
-                (tile_img, tile_mask, name, x1, y1, trail_px))
+            lines = mask_crop_to_yolo(tile_mask) if trail_px else []
+            if trail_px and not lines:
+                summ["left_out"] += 1   # has trail but no outline: calling it empty would be false
+                continue
+            (pos if lines else neg).append((tile_img, lines, name, x1, y1, trail_px))
 
         n_keep = min(len(neg), max(NEG_MIN, len(pos) * NEG_RATIO))
         rng.shuffle(neg)
         kept_neg = neg[:n_keep]
 
-        for tile_img, tile_mask, name, x1, y1, trail_px in pos:
+        for tile_img, lines, name, x1, y1, trail_px in pos:
             cv2.imwrite(str(img_out / f"{name}.jpg"), tile_img, [cv2.IMWRITE_JPEG_QUALITY, 92])
-            (lbl_out / f"{name}.txt").write_text("\n".join(mask_crop_to_yolo(tile_mask)))
+            (lbl_out / f"{name}.txt").write_text("\n".join(lines))
             manifest.append({"name": name, "task": task_id, "stem": stem,
                              "x1": x1, "y1": y1, "positive": True, "trail_px": trail_px})
             summ["pos"] += 1
 
-        for tile_img, tile_mask, name, x1, y1, trail_px in kept_neg:
+        for tile_img, _, name, x1, y1, trail_px in kept_neg:
             cv2.imwrite(str(img_out / f"{name}.jpg"), tile_img, [cv2.IMWRITE_JPEG_QUALITY, 92])
             (lbl_out / f"{name}.txt").write_text("")
             manifest.append({"name": name, "task": task_id, "stem": stem,
@@ -215,6 +219,7 @@ def tile_task(task_id, img_out, lbl_out, manifest, rng):
 
     print(f"\r  Task {task_id} done — {summ['frames']} frames, "
           f"{summ['pos']} pos, {summ['neg']} neg, "
+          f"{summ['left_out']} left out (trail too faint to outline), "
           f"{len(summ['source_missing'])} source-missing, "
           f"{len(summ['shape_mismatch'])} shape-mismatch")
     return summ
@@ -230,7 +235,7 @@ def main():
 
     print("prepare_yolo_v5.py — Step 2: base tiles (no rotation, no split)")
     print(f"Output: {T7_OUT}")
-    print(f"Tile {TILE_SIZE}px / overlap {int(OVERLAP*100)}% / positive >= {MIN_TRAIL_PX}px")
+    print(f"Tile {TILE_SIZE}px / overlap {int(OVERLAP*100)}% / positive = any outlined trail")
     print("=" * 60)
 
     manifest = []
