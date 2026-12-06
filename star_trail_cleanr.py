@@ -674,7 +674,7 @@ def _star_trail_builds(baseline_path, cleaned_folder):
     same treatment for the same reason."""
     import glob
     ws = os.path.dirname(baseline_path) if baseline_path else \
-        os.path.dirname(workspace_path(cleaned_folder, "x")) if cleaned_folder else None
+        os.path.dirname(workspace_path(cleaned_folder, "x", create=False)) if cleaned_folder else None
     cands = []
     if baseline_path:
         cands.append(baseline_path)
@@ -775,10 +775,10 @@ def star_trail_in(folder, stem):
     right there in the folder."""
     from make_share_clip import STAR_TRAIL_EXTS
     for ext in STAR_TRAIL_EXTS:
-        p = workspace_path(folder, stem + ext)
+        p = workspace_path(folder, stem + ext, create=False)
         if os.path.isfile(p):
             return p
-    return workspace_path(folder, stem + STAR_TRAIL_EXTS[0])
+    return workspace_path(folder, stem + STAR_TRAIL_EXTS[0], create=False)
 
 
 def _newest_star_trail(baseline_path, cleaned_folder):
@@ -1066,11 +1066,16 @@ WORKSPACE_DIR = "cleanr_workspace"   # legacy name; existing sets still resolve 
 from modules.workspace import WORKSPACE_NAME, output_workspace, archive_old_logs  # noqa: E402
 
 
-def workspace_path(output_folder, filename):
+def workspace_path(output_folder, filename, create=True):
     """Return <output_folder>/STC Extras/<filename>, the WRITE path for a run's
     artifacts, creating the folder. Callers pass the OUTPUT/cleaned folder now (the
-    workspace moved into the cleaned folder on 2026-06-19)."""
-    return os.path.join(output_workspace(output_folder, create=True), filename)
+    workspace moved into the cleaned folder on 2026-06-19).
+
+    Pass create=False when you only want to LOOK (list saved videos, find an existing
+    star trail, open the folder): nothing is created, so a folder we are not allowed
+    to write to can no longer crash a screen that never needed to write
+    (Sentry PYTHON-1B, 2026-12-04)."""
+    return os.path.join(output_workspace(output_folder, create=create), filename)
 
 
 def _gray_out_combo_item(combo, data, tooltip=""):
@@ -7682,7 +7687,11 @@ class MainWindow(QMainWindow):
         if not original_dir or not os.path.isdir(original_dir) \
                 or not cleaned_folder or not os.path.isdir(cleaned_folder):
             return
-        ws_dir = output_workspace(cleaned_folder, create=True)
+        try:
+            ws_dir = output_workspace(cleaned_folder, create=True)
+        except OSError:
+            # Developer-only map; a folder we cannot write to just means no map.
+            return
         red = os.path.join(ws_dir, "STC_red_trail_map.jpg")
         red_args = ["--red-map", "--original", original_dir, "--out", red,
                     "--masks-dir", os.path.join(ws_dir, "masks")]
@@ -8690,7 +8699,8 @@ class TimelapsePanel(QWidget):
         click, and Open Video all act on the shown file. The caption names it,
         since different renders share one poster image."""
         import glob
-        ws = os.path.dirname(workspace_path(self._cleaned, "STC_timelapse.mp4"))
+        ws = os.path.dirname(workspace_path(self._cleaned, "STC_timelapse.mp4",
+                                            create=False))
         cands = []
         for ext in ("mp4", "mov"):
             cands += glob.glob(os.path.join(ws, "STC_timelapse_*." + ext))
@@ -8727,7 +8737,8 @@ class TimelapsePanel(QWidget):
 
     def _open_saved_folder(self):
         """Open the STC Extras folder where timelapses are saved."""
-        ws = os.path.dirname(workspace_path(self._cleaned, "STC_timelapse.mp4"))
+        ws = os.path.dirname(workspace_path(self._cleaned, "STC_timelapse.mp4",
+                                            create=False))
         if os.path.isdir(ws):
             _open_folder_in_file_manager(ws)
 
@@ -8898,7 +8909,22 @@ class TimelapsePanel(QWidget):
         quality = self._quality_cb.currentData() or "standard"
         if quality != "standard":
             _name += f"_{quality}"   # Standard keeps the old file name
-        self._out_path = _unique_path(workspace_path(self._cleaned, f"{_name}.{ext}"))
+        # A folder we may not write to (macOS privacy block, locked folder, read-only
+        # drive) used to raise here with no message (Sentry PYTHON-1B, 2026-12-04).
+        try:
+            self._out_path = _unique_path(workspace_path(self._cleaned, f"{_name}.{ext}"))
+        except OSError as err:
+            self._status_lbl.setText("Cannot save to this folder.")
+            _msg = ("Star Trail CleanR cannot write the timelapse to:\n\n"
+                    f"{self._cleaned}\n\n"
+                    "Pick a different Output Folder on the Main tab, or check that this "
+                    "one is not locked or on a read-only drive.")
+            if sys.platform == "darwin":
+                _msg += ("\n\nOn a Mac, also check System Settings, Privacy & Security, "
+                         "Files & Folders, and allow Star Trail CleanR.")
+            _msg += f"\n\n(Detail: {type(err).__name__}: {err})"
+            QMessageBox.warning(self, "Cannot save the timelapse", _msg)
+            return
         script = os.path.join(_base, "timelapse_maker.py")
         args = [frames_dir, "-o", self._out_path, "--size", size_key,
                 "--fps", str(fps), "--quality", quality]
@@ -10517,7 +10543,8 @@ class CreatorWindow(QDialog):
         _video_path = ""
         try:
             if cleaned_folder:
-                _video_path = workspace_path(cleaned_folder, "STC_share_video.mp4")
+                _video_path = workspace_path(cleaned_folder, "STC_share_video.mp4",
+                                             create=False)
         except Exception:
             _video_path = ""
         self._summary_panel = SummaryPanel(summary_html, on_open_folder, _video_path, self,
