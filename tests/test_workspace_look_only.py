@@ -39,6 +39,8 @@ def test_default_still_creates_the_folder():
 
 
 def test_a_folder_we_cannot_write_to_only_hurts_the_writer():
+    if sys.platform == "win32":
+        return  # Windows does not honour a read-only flag on a folder; nothing to prove
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         return  # root ignores permissions; nothing to prove
     with tempfile.TemporaryDirectory() as d:
