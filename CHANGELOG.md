@@ -2,6 +2,18 @@
 
 ---
 
+## v3.17-beta
+This release makes the Star Trail speck cleanup work on 16-bit photos, makes the app switch between Light and Dark without restarting, and uses less memory on busy batches. It also replaces several silent failures with clear messages. Thank you to the users whose reports showed us these. Cleaned frames are unchanged: in our memory tests, every cleaned photo, mask and outline file came out identical to the version before (480 files).
+
+- **Fixed: "Remove hot pixels & colored specks" did nothing on 16-bit star trails.** With 16-bit photos the checkbox was ignored without a word, and the star trail was saved with the specks still in it. It now cleans 16-bit star trails the same as 8-bit ones.
+- **Fixed: the Foreground Mask editor lost your painting when the mask could not be saved.** If the output folder could not be written to, the editor closed with no message and the painting was gone. Now a message names the folder and what to try, and the editor comes back with your painting still in it.
+- **Fixed: the Timelapse tab crashed when the output folder could not be written to.** Now, if you click Create Timelapse and the folder is locked or blocked, a box appears that names the folder and says what to try: pick a different Output Folder, or on a Mac allow Star Trail CleanR under Privacy & Security, Files & Folders. The timelapse does not start. Just looking at your saved videos, or opening the folder, no longer tries to create anything, so those can't fail this way.
+- **New: photos that are only in the cloud are called out.** Photos that Google Drive, OneDrive or Dropbox have not downloaded to your computer cannot be opened. Before a run, the app now tells you how many there are and how to download them (Google Drive: Available offline; OneDrive: Always keep on this device), instead of stalling.
+- **Changed: switching the Mac between Light and Dark no longer restarts the app.** It used to close and reopen on its own, which could lose a running job. The app now recolors itself in place, including during a run.
+- **Improved: busy batches now need less memory.** Detections and finished trail masks are now held as small pieces instead of whole-photo arrays. On our busiest 22 megapixel test stretch the most memory a batch needed dropped by about 60 percent with 16-bit TIFF photos and about 73 percent with JPG. Other sets saved less, and a 45 megapixel set saved nothing. Every output file was identical.
+- **Improved (anonymous, opt-in): the usage report counts offered updates that were declined.** This helps us tell whether someone who stayed on an old version was ever offered the new one. Nothing is sent unless you opted in to the usage report.
+- **Smoke tests:** 947 passing.
+
 ## v3.16-beta
 This release fixes a crash on Macs with less memory when cleaning photos from high-megapixel cameras. Thank you to the user whose crash report showed us the problem. Cleaned frames are unchanged: on our test frames the AI found exactly the same trails as before.
 
