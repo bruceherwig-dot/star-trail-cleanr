@@ -539,6 +539,97 @@ def _apply_theme():
         app.setStyleSheet("")
 
 
+_THEME_TEXT_ROLES = ("muted_text", "hint_text", "card_text", "browser_text", "success_text")
+_THEME_BG_ROLES = ("card_bg", "panel_bg", "browser_bg", "disabled_btn",
+                   "disabled_hover", "secondary_btn")
+_THEME_BORDER_ROLES = ("card_border",)
+
+
+def _theme_swap_map(old_mode, new_mode, roles):
+    """{normalised old colour: new colour} for the given theme roles. Colours are
+    compared as real colours (#666 == #666666 == "gray-ish" spellings)."""
+    out = {}
+    for role in roles:
+        o, n = THEME[old_mode][role], THEME[new_mode][role]
+        c = QColor(o)
+        if c.isValid():
+            out[c.name().lower()] = n
+    return out
+
+
+def _swap_theme_colors(css, old_mode, new_mode):
+    """Return `css` (a stylesheet or a snippet of rich text) with every colour
+    that belongs to the old mode's theme replaced by the new mode's version.
+    Only theme colours move; brand blues, greens and reds are not in the theme
+    table so they stay put. The colour is matched by the property it sits in
+    (text colour, background, border), so a grey that is text in one place and
+    a button fill in another is swapped correctly in each."""
+    import re
+    if not css or old_mode == new_mode:
+        return css
+    groups = (
+        (r"(?<![\w-])color\s*:\s*", _theme_swap_map(old_mode, new_mode, _THEME_TEXT_ROLES)),
+        (r"(?<![\w-])background(?:-color)?\s*:\s*", _theme_swap_map(old_mode, new_mode, _THEME_BG_ROLES)),
+    )
+    token = r"(#[0-9a-fA-F]{3,8}|[A-Za-z]+)"
+
+    def _swap_token(text, table):
+        def one(m):
+            col = QColor(m.group(0))
+            if col.isValid():
+                new = table.get(col.name().lower())
+                if new is not None:
+                    return new
+            return m.group(0)
+        return re.sub(token, one, text)
+
+    for prop, table in groups:
+        def repl(m, table=table):
+            return m.group(1) + _swap_token(m.group(2), table)
+        css = re.sub(r"(" + prop + r")" + token, repl, css)
+    # Qt's rich-text export writes a page background as bgcolor="#ffffff".
+    bg_table = _theme_swap_map(old_mode, new_mode, _THEME_BG_ROLES)
+    css = re.sub(
+        r"(bgcolor\s*=\s*[\"'])(#[0-9a-fA-F]{3,8}|[A-Za-z]+)",
+        lambda m: m.group(1) + _swap_token(m.group(2), bg_table), css)
+    border_table = _theme_swap_map(old_mode, new_mode, _THEME_BORDER_ROLES)
+    css = re.sub(
+        r"((?<![\w-])border[\w-]*\s*:\s*)([^;}'\"]*)",
+        lambda m: m.group(1) + _swap_token(m.group(2), border_table),
+        css)
+    return css
+
+
+def _restyle_all_widgets(old_mode, new_mode):
+    """Re-colour every widget in place after a Light/Dark switch, so nothing has
+    to restart. Stylesheets, rich-text labels and the FAQ/About text boxes are
+    all passed through _swap_theme_colors."""
+    from PySide6.QtWidgets import QLabel, QTextBrowser
+    for w in QApplication.allWidgets():
+        try:
+            ss = w.styleSheet()
+            if ss:
+                new_ss = _swap_theme_colors(ss, old_mode, new_mode)
+                if new_ss != ss:
+                    w.setStyleSheet(new_ss)
+            if isinstance(w, QLabel):
+                txt = w.text()
+                if txt and "color" in txt and "<" in txt:
+                    new_txt = _swap_theme_colors(txt, old_mode, new_mode)
+                    if new_txt != txt:
+                        w.setText(new_txt)
+            elif isinstance(w, QTextBrowser):
+                html = w.toHtml()
+                new_html = _swap_theme_colors(html, old_mode, new_mode)
+                if new_html != html:
+                    bar = w.verticalScrollBar()
+                    pos = bar.value()
+                    w.setHtml(new_html)
+                    bar.setValue(pos)
+        except Exception:
+            pass
+
+
 def _secondary_btn_css():
     """Return the stylesheet string for the app's grey "secondary" buttons
     (Browse, Open Folder, etc.). Pulls its colors from the current theme
@@ -1586,11 +1677,32 @@ class CleanerWorker(QThread):
             # we know exactly what's in the folder. The pre-flight modal
             # needs the full picture so it can tell the user what's being
             # dropped and why.
-            frame_sizes = {f: _img_size(f) for f in frames}
+            #
+            # Photos that are only in the cloud (Google Drive, OneDrive, Dropbox)
+            # are set aside FIRST, by asking the computer about each file without
+            # opening it. Opening one can start a huge download or fail with a
+            # vague error, and neither tells the user what is really wrong.
+            from modules.io_safe import is_cloud_placeholder as _is_cloud
+            cloud_sorted = sorted(f for f in frames if _is_cloud(f))
+            _cloud_set = set(cloud_sorted)
+            frame_sizes = {f: _img_size(f) for f in frames if f not in _cloud_set}
             unreadable = [f for f, s in frame_sizes.items() if s is None]
             readable = {f: s for f, s in frame_sizes.items() if s is not None}
 
             if not readable:
+                if cloud_sorted and not unreadable:
+                    self.error.emit(
+                        "These photos are still in the cloud, not on this "
+                        "computer yet.\n\n"
+                        f"All {len(cloud_sorted)} photos in this folder are online-only "
+                        "(Google Drive, OneDrive, Dropbox or similar), so Star Trail "
+                        "CleanR can't open them.\n\n"
+                        "Download the folder first, then run again. In Google Drive, "
+                        "right-click the folder and choose Available offline. In "
+                        "OneDrive, right-click it and choose Always keep on this "
+                        "device. Or copy the folder to your own drive."
+                    )
+                    return
                 self.error.emit(
                     "Couldn't read any frames in this folder. "
                     "The files may be damaged or in an unsupported format."
@@ -1616,7 +1728,7 @@ class CleanerWorker(QThread):
             mismatched = sorted(f for f, s in readable.items() if s != dominant)
             unreadable_sorted = sorted(unreadable)
 
-            skipped_total = len(mismatched) + len(unreadable_sorted)
+            skipped_total = len(mismatched) + len(unreadable_sorted) + len(cloud_sorted)
 
             if skipped_total > 0:
                 # Build the breakdown for the modal: every distinct size and
@@ -1651,6 +1763,8 @@ class CleanerWorker(QThread):
                     "matching": len(matching),
                     "mismatched": len(mismatched),
                     "unreadable": len(unreadable_sorted),
+                    "cloud": len(cloud_sorted),
+                    "cloud_sample": [os.path.basename(p) for p in cloud_sorted[:5]],
                     "dominant_size": f"{dominant[0]} × {dominant[1]}",
                     "breakdown": breakdown,
                     "mismatched_sample": [os.path.basename(p) for p in mismatched[:5]],
@@ -1698,6 +1812,10 @@ class CleanerWorker(QThread):
                     _why.append(
                         f"{len(unreadable_sorted)} skipped because they "
                         f"could not be read")
+                if cloud_sorted:
+                    _why.append(
+                        f"{len(cloud_sorted)} still in the cloud (not on this "
+                        f"computer yet). Download the folder first")
                 _msg = (
                     "Star Trail CleanR needs at least 3 frames to run. Each "
                     "frame is repaired using the frames on either side of it, "
@@ -1732,6 +1850,7 @@ class CleanerWorker(QThread):
             # Stash skipped counts so the run summary can show them.
             self._skipped_resolution_count = len(mismatched)
             self._skipped_unreadable_count = len(unreadable_sorted)
+            self._skipped_cloud_count = len(cloud_sorted)
             self._dominant_size_str = f"{dominant[0]} × {dominant[1]}"
 
             # Bit-depth scan (header-only). A folder can hold a mix of 8-bit and
@@ -1770,7 +1889,9 @@ class CleanerWorker(QThread):
 
             import re
             mask_note = " with foreground mask" if self.mask_path else ""
-            skipped_total = self._skipped_resolution_count + self._skipped_unreadable_count
+            skipped_total = (self._skipped_resolution_count
+                             + self._skipped_unreadable_count
+                             + self._skipped_cloud_count)
             header = (f"Processing {total} frames ({dominant[0]}\u00d7{dominant[1]}){mask_note}"
                       + (f", skipped {skipped_total} file(s)" if skipped_total else ""))
             _dups = getattr(self, "_deduped_pairs_count", 0)
@@ -7193,6 +7314,8 @@ class MainWindow(QMainWindow):
 
         n_mismatched = info.get("mismatched", 0)
         n_unreadable = info.get("unreadable", 0)
+        n_cloud = info.get("cloud", 0)
+        cloud_sample = info.get("cloud_sample", [])
         total_found = info.get("total_found", 0)
         matching = info.get("matching", 0)
         dominant_size = info.get("dominant_size", "")
@@ -7208,9 +7331,22 @@ class MainWindow(QMainWindow):
             "<b>Some frames in this folder will be skipped.</b>",
             f"<p>Star Trail CleanR found <b>{total_found}</b> frames "
             f"in this folder. Of those, <b>{matching}</b> will be processed "
-            f"and <b>{n_mismatched + n_unreadable}</b> will be skipped.</p>",
+            f"and <b>{n_mismatched + n_unreadable + n_cloud}</b> will be skipped.</p>",
         ]
-        if breakdown:
+        if n_cloud > 0:
+            parts.append(
+                f"<p><b>{n_cloud}</b> photo(s) are still in the cloud (Google "
+                "Drive, OneDrive, Dropbox or similar), not on this computer "
+                "yet, so they can't be opened. Cancel and download the folder "
+                "first (Google Drive: right-click it and choose Available "
+                "offline; OneDrive: Always keep on this device), or Continue "
+                "to process only the photos that are already here.</p>"
+            )
+            if cloud_sample:
+                parts.append("<p>Examples: " +
+                             ", ".join(f"<code>{n}</code>" for n in cloud_sample) +
+                             "</p>")
+        if breakdown and (n_mismatched > 0 or n_unreadable > 0):
             parts.append("<p><b>Resolutions in this folder:</b></p><ul>")
             for entry in breakdown:
                 marker = "  (will process)" if entry["is_dominant"] else "  (will skip)"
@@ -7248,7 +7384,7 @@ class MainWindow(QMainWindow):
                     "different size, likely a different camera or RAW "
                     "conversion.</p>"
                 )
-        else:
+        elif n_mismatched > 0 or n_unreadable > 0:
             parts.append(
                 "<p>Common causes: some frames are portrait-orientation "
                 "(rotated 90&deg;), some came from a different camera, or "
@@ -7894,11 +8030,17 @@ class MainWindow(QMainWindow):
             n_unreadable = filter_info.get("unreadable", 0)
             n_total = filter_info.get("total_found", 0)
             dominant = filter_info.get("dominant_size", "?")
-            if n_mismatched or n_unreadable:
+            n_cloud = filter_info.get("cloud", 0)
+            if n_mismatched or n_unreadable or n_cloud:
                 lines.append(
-                    f"Frames skipped:        {n_mismatched + n_unreadable} "
+                    f"Frames skipped:        {n_mismatched + n_unreadable + n_cloud} "
                     f"(of {n_total} found)"
                 )
+                if n_cloud:
+                    lines.append(
+                        f"  - {n_cloud} were still in the cloud, not on this "
+                        f"computer"
+                    )
                 if n_mismatched:
                     lines.append(
                         f"  - {n_mismatched} had a different resolution from "
@@ -11013,21 +11155,18 @@ if __name__ == '__main__':
     _remaining_ms = max(0, 3000 - _elapsed_ms)
     QTimer.singleShot(_remaining_ms, _splash.close)
 
-    # Live OS appearance switching: when the user toggles macOS Light/Dark
-    # mid-session, relaunch so every themed widget rebuilds with the new
-    # palette. QSettings preserves folder selections and options, so the
-    # user lands right back where they were.
+    # OS Light/Dark switching: re-colour everything in place. The app never
+    # restarts for this, so a run, a timelapse job or an unsaved mask is never
+    # at risk. See _restyle_all_widgets.
     def _on_color_scheme_changed(_scheme):
-        """OS light/dark toggle handler. Relaunch the app so every themed
-        widget rebuilds with the new palette (QSettings preserves the user's
-        in-progress choices). Skipped while a run is active to avoid
-        interrupting it."""
+        """OS light/dark toggle handler: swap the colours live."""
         try:
-            if window.worker and window.worker.isRunning():
-                return
-            window._relaunch()
+            old_mode = _CURRENT_MODE
+            _apply_theme()
+            _restyle_all_widgets(old_mode, _CURRENT_MODE)
         except Exception:
-            pass
+            import traceback
+            traceback.print_exc()
     try:
         app.styleHints().colorSchemeChanged.connect(_on_color_scheme_changed)
     except Exception:

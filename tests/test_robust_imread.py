@@ -384,7 +384,7 @@ def test_frames_filter_prompt_wired():
     )
     # The pre-flight scan must inspect EVERY frame, not just a 10-sample,
     # so the breakdown is complete before the modal fires.
-    assert "frame_sizes = {f: _img_size(f) for f in frames}" in text, (
+    assert "frame_sizes = {f: _img_size(f) for f in frames if f not in _cloud_set}" in text, (
         "pre-flight scan regressed to the old 10-sample shortcut — "
         "breakdown will be wrong if more than 10 frames have unusual sizes"
     )

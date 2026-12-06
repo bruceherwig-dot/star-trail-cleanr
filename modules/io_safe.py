@@ -434,6 +434,33 @@ def robust_imread(
     return img
 
 
+# A cloud placeholder is a file that shows in the folder (Google Drive, OneDrive,
+# Dropbox, iCloud) but whose photo is not on this computer yet. Asking the computer
+# about it takes no read of the photo, so nothing downloads and nothing waits.
+#   Mac:     the file carries the "dataless" mark in its flags (SF_DATALESS).
+#   Windows: OneDrive and friends set "offline" / "recall on open" / "recall on
+#            data access" in the file attributes.
+# Anywhere else this says no, so Linux behaves exactly as it did before.
+_SF_DATALESS = 0x40000000
+_WIN_CLOUD_ATTRS = 0x1000 | 0x40000 | 0x400000
+
+
+def is_cloud_placeholder(path: Union[str, Path], _stat=None) -> bool:
+    """True when `path` is a cloud placeholder: listed, but its bytes are not here.
+
+    Never reads the file. Any trouble asking (the file vanished, no permission)
+    answers False, so a normal file is never wrongly set aside. `_stat` lets a test
+    hand in a stand-in answer."""
+    import os
+    try:
+        st = _stat if _stat is not None else os.stat(str(path))
+    except OSError:
+        return False
+    flags = getattr(st, "st_flags", 0) or 0
+    attrs = getattr(st, "st_file_attributes", 0) or 0
+    return bool(flags & _SF_DATALESS) or bool(attrs & _WIN_CLOUD_ATTRS)
+
+
 def image_size(path: Union[str, Path]) -> Optional[Tuple[int, int]]:
     """Return (width, height) for an image without a full decode where possible.
 

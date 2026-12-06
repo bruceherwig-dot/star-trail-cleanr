@@ -162,7 +162,7 @@ def test_the_plan_rechecks_the_count_after_every_filter():
     assert guard < plan, \
         "the guard must stop the run before any batch is planned or launched"
 
-    body = SRC[guard:guard + 2600]
+    body = SRC[guard:guard + 3200]
     assert "self.error.emit" in body, \
         "the guard must end the run with a message, not fall through"
     for cause, phrase in (
