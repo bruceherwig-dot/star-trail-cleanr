@@ -48,6 +48,8 @@ class ShareStacker:
     def __init__(self, original_dir, cleaned_dir, want_star=False, want_video=False,
                  video_cmd_prefix=None, comet_tail=0, thicken_px=0,
                  want_original_star=False):
+        """Remember the run's folders and what to build (star trail, video, before
+        star trail, styling). Nothing is read until build_before / scan_cleaned."""
         self.original_dir = original_dir
         self.cleaned_dir = cleaned_dir
         self.want_star = want_star
@@ -147,6 +149,7 @@ class ShareStacker:
             _wanted = {os.path.normcase(os.path.abspath(str(f))) for f in run_frames}
 
             def keep(path):
+                """True for a file that is one of the frames this run cleaned."""
                 return os.path.normcase(os.path.abspath(path)) in _wanted
         self.before_frames_read = 0
         for n in msc._list_frames(self.original_dir, keep=keep):

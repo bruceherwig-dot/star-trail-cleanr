@@ -1496,6 +1496,7 @@ def main():
         _safe = _stamp.replace('"', '').replace('\\', '')
 
         def _q(path):
+            """Escape a path for use inside a double-quoted AppleScript string."""
             return path.replace('\\', '\\\\').replace('"', '\\"')
         _t = time.perf_counter()
         _ok = False
@@ -1626,6 +1627,7 @@ def main():
     _decode_secs = {}      # each frame's own read time, noted by the reader itself
 
     def _read_one(_p):
+        """Read one frame from disk and record how long the decode took."""
         _t = time.perf_counter()
         _r = robust_imread_diag(_p, cv2.IMREAD_UNCHANGED)
         _decode_secs[_p] = time.perf_counter() - _t
@@ -2750,6 +2752,7 @@ def main():
 
     # One line the app reads to add up where a whole run's time went (opt-in anonymous report).
     def _sec(k):
+        """Seconds spent in timing step `k`, rounded to a tenth (0 when it never ran)."""
         return round(_timing.get(k, (0, 0.0))[1], 1)
     try:
         import json as _json2

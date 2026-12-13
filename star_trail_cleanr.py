@@ -617,7 +617,9 @@ def _swap_theme_colors(css, old_mode, new_mode):
     token = r"(#[0-9a-fA-F]{3,8}|[A-Za-z]+)"
 
     def _swap_token(text, table):
+        """Swap every colour word or #hex in `text` that `table` knows; leave the rest."""
         def one(m):
+            """One colour match: its new-theme colour if it is a theme colour, else unchanged."""
             col = QColor(m.group(0))
             if col.isValid():
                 new = table.get(col.name().lower())
@@ -628,6 +630,7 @@ def _swap_theme_colors(css, old_mode, new_mode):
 
     for prop, table in groups:
         def repl(m, table=table):
+            """Keep the property name (`color:` etc.) and swap only the colour after it."""
             return m.group(1) + _swap_token(m.group(2), table)
         css = re.sub(r"(" + prop + r")" + token, repl, css)
     # Qt's rich-text export writes a page background as bgcolor="#ffffff".
@@ -1401,6 +1404,7 @@ class StderrDrain:
     """
 
     def __init__(self, stream, keep_head=300, keep_tail=300):
+        """Start a background thread that reads `stream` and keeps its first and last lines."""
         self._head, self._tail = [], []
         self._keep_head, self._keep_tail = keep_head, keep_tail
         self._elided = 0
@@ -1409,6 +1413,8 @@ class StderrDrain:
         self._thread.start()
 
     def _run(self, stream):
+        """Thread body: read lines until the stream closes, keeping the first `keep_head`
+        lines and a rolling window of the last `keep_tail`; count the ones dropped between."""
         try:
             for line in stream:
                 with self._lock:
@@ -3056,6 +3062,8 @@ class ShareStackThread(QThread):
     def __init__(self, original_dir, cleaned_dir, ws_dir, want_star, want_video,
                  video_cmd_prefix=None, parent=None, comet_tail=0, thicken_px=0,
                  want_original_star=False, output_format="jpg"):
+        """Set up the stacker for this run's folders and choices. Nothing is read until
+        run(); the frame list for the before stack arrives later via set_run_frames."""
         super().__init__(parent)
         from modules.share_stacker import ShareStacker   # lazy: keeps GUI startup light
         self._stacker = ShareStacker(original_dir, cleaned_dir, want_star, want_video,
@@ -3091,6 +3099,7 @@ class ShareStackThread(QThread):
         self._q.put("done")        # unblock the queue wait
 
     def _abort_check(self):
+        """True once the run was cancelled; the stacker polls this to stop early."""
         return self._aborted
 
     def run(self):
@@ -3165,6 +3174,7 @@ class ShareRenderThread(QThread):
     failed = Signal(str, str)  # (kind, message)
 
     def __init__(self, kind, job_args, out_path, parent=None):
+        """Remember which output to render (`kind`), its arguments, and where to save it."""
         super().__init__(parent)
         self._kind = kind
         self._job_args = job_args
@@ -3757,6 +3767,7 @@ class MainWindow(QMainWindow):
                 self._dev_model_combo.setCurrentIndex(_saved_idx)
                 SETTINGS.setValue("dev_model_override", _choices[_saved_idx][1])
             def _on_dev_model_changed(idx):
+                """Dev model picker changed: save the choice and update the model name in the header."""
                 SETTINGS.setValue("dev_model_override", self._dev_model_combo.itemData(idx))
                 _hs = getattr(self, "_header_subline", None)
                 if _hs is not None:
@@ -5968,6 +5979,8 @@ class MainWindow(QMainWindow):
             return
 
         def _load():
+            """Background thread: list the folder's frames, gaps and oddly named files, then
+            hand them to the main window (dropped if a newer folder was picked meanwhile)."""
             try:
                 from modules.frame_list import ordered_frame_list_and_gaps
                 frames, gaps = ordered_frame_list_and_gaps(folder)
@@ -6271,6 +6284,7 @@ class MainWindow(QMainWindow):
         # described. Now the folder rides along, and stats only show on a match;
         # any other folder gets the neutral "appears here after you clean" text.
         def _same_folder(a, b):
+            """True when the two paths point at the same folder (links resolved)."""
             try:
                 return a and b and os.path.realpath(a) == os.path.realpath(b)
             except OSError:
@@ -6290,6 +6304,7 @@ class MainWindow(QMainWindow):
         # Open THIS creator's cleaned folder directly (not the main window's
         # _done_output_folder, which is empty when the summary loads from saved stats).
         def _open_this_folder(f=cleaned_folder):
+            """Open the cleaned folder in Finder / Explorer, if it still exists."""
             if f and os.path.isdir(f):
                 _open_folder_in_file_manager(f)
         self._creator_window = CreatorWindow(
@@ -6348,13 +6363,16 @@ class MainWindow(QMainWindow):
         ag = scr.availableGeometry() if scr is not None else pf
 
         def _clampx(x, w):
+            """Keep a window of width `w` starting at `x` inside the screen's usable width."""
             return max(ag.x(), min(x, ag.x() + ag.width() - w))
 
         def _vcenter(win):
+            """Top edge that centres `win` on the main window vertically, kept on screen."""
             return max(ag.y(), min(pf.y() + (pf.height() - win.height()) // 2,
                                    ag.y() + ag.height() - win.height()))
 
         def _center(win):
+            """Move `win` to the centre of the main window, kept on screen."""
             win.move(_clampx(pf.x() + (pf.width() - win.width()) // 2, win.width()),
                      _vcenter(win))
 
@@ -7843,6 +7861,7 @@ class MainWindow(QMainWindow):
         self._share_job_finished()
 
     def _on_share_render_failed(self, kind, msg):
+        """A star trail or video render failed: say so in the log and free the next job."""
         label = _SHARE_KIND_LABELS.get(kind, "share output")
         try:
             self._status_out.append(f"Could not create the {label}: {msg}")
@@ -8853,6 +8872,7 @@ class TimelapsePanel(QWidget):
             _open_folder_in_file_manager(ws)
 
     def _play_video(self):
+        """Open the finished timelapse in the system's video player."""
         from PySide6.QtGui import QDesktopServices
         from PySide6.QtCore import QUrl
         if self._play_path and os.path.isfile(self._play_path):
@@ -8948,6 +8968,7 @@ class TimelapsePanel(QWidget):
         return size_key, fps, tw, th, est, free
 
     def _update_estimate(self):
+        """Save the current choices and refresh the frames / size / file size / free space line."""
         self._save_choices()
         size_key, fps, tw, th, est, free = self._calc()
         self._estimate_lbl.setText(
@@ -9190,10 +9211,12 @@ class _StatusLabel(QLabel):
     shorter and grows by one line only while there is something to read."""
 
     def __init__(self, parent=None):
+        """Start hidden; the label only shows once it has text."""
         super().__init__("", parent)
         self.setVisible(False)
 
     def setText(self, text):
+        """Set the text, and hide the label when the text is empty so it takes no room."""
         super().setText(text)
         self.setVisible(bool(text))
 
@@ -9216,6 +9239,8 @@ class FrameRangeSlider(QWidget):
     _BAR_INSET = 5      # how far each grip sticks out above and below the bar
 
     def __init__(self, total, min_keep, parent=None):
+        """A bar over `total` frames that always keeps at least `min_keep` of them.
+        Both grips start at the ends (nothing skipped)."""
         super().__init__(parent)
         self._total = max(1, int(total))
         self._min_keep = int(min_keep)
@@ -9230,12 +9255,15 @@ class FrameRangeSlider(QWidget):
         self.setToolTip("Drag a grip inward to leave out frames at that end")
 
     def start(self):
+        """How many frames are skipped at the start."""
         return self._start
 
     def end(self):
+        """How many frames are skipped at the end."""
         return self._end
 
     def used(self):
+        """How many frames are left between the two grips."""
         return self._total - self._start - self._end
 
     def set_slide(self, on):
@@ -9250,12 +9278,15 @@ class FrameRangeSlider(QWidget):
         return max(0, self._total - self._min_keep)
 
     def _span(self):
+        """Pixels a grip can travel: the bar's width minus one grip."""
         return max(1, self.width() - self._GRIP_W)
 
     def _x_of_start(self):
+        """Left edge, in pixels, of the start grip."""
         return self._start / self._total * self._span()
 
     def _x_of_end(self):
+        """Left edge, in pixels, of the end grip."""
         return self._GRIP_W + (1 - self._end / self._total) * self._span() - self._GRIP_W
 
     def _frames_at(self, x):
@@ -9263,6 +9294,7 @@ class FrameRangeSlider(QWidget):
         return int(round(min(1.0, max(0.0, x / self._span())) * self._total))
 
     def mousePressEvent(self, e):
+        """Grab whichever grip is nearer the click and move it there."""
         x = e.position().x() - self._GRIP_W / 2
         # Pick the nearer grip; when they sit on top of each other (both at 0 on a
         # tiny bar) the side of the bar the click lands on decides.
@@ -9273,6 +9305,8 @@ class FrameRangeSlider(QWidget):
         self.mouseMoveEvent(e)
 
     def mouseMoveEvent(self, e):
+        """Drag the held grip, never past the other one or below the minimum kept.
+        On Step 4 the start grip slides the whole window instead."""
         if not self._drag:
             return
         x = e.position().x() - self._GRIP_W / 2
@@ -9288,6 +9322,7 @@ class FrameRangeSlider(QWidget):
             self.set_range(self._start, n)
 
     def mouseReleaseEvent(self, e):
+        """Let go of the grip."""
         self._drag = None
 
     def set_total(self, total, min_keep=None):
@@ -9301,6 +9336,8 @@ class FrameRangeSlider(QWidget):
         self.update()
 
     def set_range(self, start, end):
+        """Set frames skipped at each end (clamped to what is allowed), redraw, and
+        send `changed` when the numbers really changed."""
         start = max(0, min(int(start), self._room()))
         end = max(0, min(int(end), self._room() - start))
         if (start, end) == (self._start, self._end):
@@ -9310,6 +9347,8 @@ class FrameRangeSlider(QWidget):
         self.changed.emit(start, end)
 
     def paintEvent(self, _e):
+        """Draw the bar: the whole sequence, the used part tinted blue, the two grips,
+        and (only when `_show_count` is on) the frame count inside the bar."""
         from PySide6.QtCore import QRectF
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -9352,14 +9391,18 @@ class FrameRangeSlider(QWidget):
 
 
 class FrameRangeRow(QWidget):
-    """The whole Frame Range line, identical on the Star Trail and Timelapse tabs:
-    the label, the number for the start grip, the bar, the number for the end grip.
+    """The whole Frame Range control, used on Step 4 and the Star Trail and Timelapse tabs.
+    Star Trail and Timelapse: the label and the bar on one row, then one line under the
+    bar reading "Skip first N", "Using N of M frames", "Skip last N". Step 4 keeps
+    "Skip first" / "Skip last" beside the bar and prints its own line underneath.
 
     `slider` is the FrameRangeSlider inside it; read `slider.start()` and
     `slider.end()` when the job starts. `set_total` re-points the row at a different
     sequence, and hides it outright when there are too few frames to trim."""
 
     def __init__(self, label_w, total, min_keep, parent=None, skip_words=False):
+        """Build the row: label, bar, and the skip counts (beside the bar on Step 4,
+        on a line under it on the maker tabs)."""
         super().__init__(parent)
         self._min_keep = int(min_keep)
         # The two numbers read "Skip first 158" / "Skip last 0" on every tab. Bare
@@ -9423,6 +9466,7 @@ class FrameRangeRow(QWidget):
         self.setVisible(total > min_keep)
 
     def _show(self, start, end):
+        """Update the skip counts and the 'Using N of M frames' line after a grip moves."""
         self._lo.setText(f"Skip first {start}")
         self._hi.setText(f"Skip last {end}")
         if self._count is not None:
@@ -9430,6 +9474,8 @@ class FrameRangeRow(QWidget):
                 f"Using {self.slider.used():,} of {self.slider._total:,} frames")
 
     def set_total(self, total):
+        """Point the row at a sequence of `total` frames, reset both grips, and hide
+        the row when there are too few frames to trim."""
         self.slider.set_total(total, self._min_keep)
         self._show(0, 0)
         self.setVisible(total > self._min_keep)
@@ -9874,12 +9920,14 @@ class StarTrailPanel(QWidget):
             f"{chars[self._spin_idx]}  {getattr(self, '_phase_text', 'Building…')}  {t}")
 
     def _open_star(self):
+        """Open the star trail picture shown in the preview in the system's viewer."""
         from PySide6.QtGui import QDesktopServices
         from PySide6.QtCore import QUrl
         if self._star_path and os.path.isfile(self._star_path):
             QDesktopServices.openUrl(QUrl.fromLocalFile(self._star_path))
 
     def _open_folder(self):
+        """Open the folder holding the star trail (or the cleaned folder) in Finder / Explorer."""
         from PySide6.QtGui import QDesktopServices
         from PySide6.QtCore import QUrl
         folder = os.path.dirname(self._star_path) if self._star_path else self._cleaned
@@ -9898,6 +9946,7 @@ class StarTrailPanel(QWidget):
             self._start_build()
 
     def _stop_build(self):
+        """Stop a star trail that is being built: mark it cancelled and kill its process."""
         if self._proc is not None and self._proc.state() != QProcess.NotRunning:
             self._build_cancelled = True
             self._phase_text = "Stopping…"   # spinner keeps rendering it
@@ -10387,6 +10436,8 @@ class _VideoThumb(QWidget):
     clicked = Signal()
 
     def __init__(self, video_path, width_px=220, max_h=190, parent=None):
+        """Build the thumbnail from the video's poster frame, sized to `width_px` wide
+        and no taller than `max_h`; a dark 5:4 box if the poster cannot be read."""
         super().__init__(parent)
         from PySide6.QtGui import QPixmap
         img = _video_poster(video_path)
@@ -10406,18 +10457,22 @@ class _VideoThumb(QWidget):
         self.setToolTip("Play the before and after clip")
 
     def enterEvent(self, e):
+        """Mouse over: brighten the play symbol."""
         self._hover = True
         self.update()
 
     def leaveEvent(self, e):
+        """Mouse gone: dim the play symbol again."""
         self._hover = False
         self.update()
 
     def mouseReleaseEvent(self, e):
+        """A left click released over the thumbnail plays the video (`clicked`)."""
         if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
             self.clicked.emit()
 
     def paintEvent(self, _e):
+        """Draw the poster with rounded corners and a play symbol on top."""
         from PySide6.QtCore import QRectF, QPointF
         from PySide6.QtGui import QPainterPath, QPolygonF
         p = QPainter(self)
@@ -10591,6 +10646,7 @@ class SummaryPanel(QWidget):
             _thumb.clicked.connect(lambda: self._open_video_link("video"))
 
             def _side(html, align):
+                """A wrapping rich-text label for one side of the before/after stats row."""
                 lbl = QLabel(html)
                 lbl.setTextFormat(Qt.RichText)
                 lbl.setWordWrap(True)
@@ -10760,6 +10816,8 @@ class CreatorWindow(QDialog):
         self._close_x.raise_()
 
     def resizeEvent(self, event):
+        """Keep the close X in its corner; when the width changed, re-fit the height
+        (text wraps differently)."""
         super().resizeEvent(event)
         self._position_close_x()
         # Text wraps differently at a different width, so what the tabs need in height
@@ -10768,16 +10826,20 @@ class CreatorWindow(QDialog):
             self._schedule_fit()
 
     def _schedule_fit(self):
+        """Re-fit the window height shortly, once, however many resizes arrive."""
         if getattr(self, "_fit_pending", False):
             return
         self._fit_pending = True
         QTimer.singleShot(30, self._run_scheduled_fit)
 
     def _run_scheduled_fit(self):
+        """The scheduled re-fit: clear the flag and fit the height."""
         self._fit_pending = False
         self._fit_height()
 
     def showEvent(self, event):
+        """First show: place the close X and fit the height now and again after the
+        first paint has settled."""
         super().showEvent(event)
         self._position_close_x()
         if not getattr(self, "_height_fitted", False):
@@ -10822,6 +10884,7 @@ class CreatorWindow(QDialog):
         self._tabs.setCurrentWidget(panel)
 
     def closeEvent(self, event):
+        """Closing the window stops any job still running in its tabs first."""
         # Stop any job running in a maker tab so closing never orphans a subprocess.
         for panel in (self._summary_panel, self._star_panel, self._tl_panel):
             try:
@@ -10921,6 +10984,8 @@ def _serve_single_instance_probes(sock):
     swallowed: this is a courtesy to the next launch, and must never be able to
     disturb the running app."""
     def _serve():
+        """Background thread: answer each 'are you running?' probe from a second launch
+        until the socket is closed."""
         while True:
             try:
                 conn, _ = sock.accept()
