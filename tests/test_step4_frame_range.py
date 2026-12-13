@@ -221,18 +221,25 @@ def test_step4_row_says_skip_first_and_skip_last():
     row = S.FrameRangeRow(100, 708, 3, skip_words=True)
     row.slider.set_range(158, 0)
     assert row._lo.text() == "Skip first 158" and row._hi.text() == "Skip last 0"
-    old = S.FrameRangeRow(90, 572, 20)                       # the other tabs
-    old.slider.set_range(10, 0)
-    assert old._lo.text() == "-10" and old._hi.text() == "0"
+    other = S.FrameRangeRow(90, 572, 20)                     # the other tabs, same words since 2026-12-13
+    other.slider.set_range(10, 0)
+    assert other._lo.text() == "Skip first 10" and other._hi.text() == "Skip last 0"
 
 
-def test_step4_bar_has_no_count_box_and_other_tabs_keep_theirs():
+def test_no_bar_has_a_count_box_and_the_maker_tabs_say_it_underneath():
     """The count box sat over the right grip on Step 4, which says the number on the
-    line under the bar instead. The Star Trail and Timelapse tabs keep the box."""
+    line under the bar instead. 2026-12-13: on a narrow Star Trail window the box was
+    wider than the bar and spilled over both grips, so the maker tabs now say the
+    count on a line under the bar too, kept up to date as a grip moves."""
     _qt_app()
     import star_trail_cleanr as S
-    assert S.FrameRangeRow(100, 708, 3, skip_words=True).slider._show_count is False
-    assert S.FrameRangeRow(90, 572, 20).slider._show_count is True
+    step4 = S.FrameRangeRow(100, 708, 3, skip_words=True)
+    assert step4.slider._show_count is False and step4._count is None
+    maker = S.FrameRangeRow(90, 1559, 20)
+    assert maker.slider._show_count is False
+    assert maker._count.text() == "Using 1,559 of 1,559 frames"
+    maker.slider.set_range(10, 49)
+    assert maker._count.text() == "Using 1,500 of 1,559 frames"
 
 
 def test_window_grows_when_the_frame_range_row_appears():

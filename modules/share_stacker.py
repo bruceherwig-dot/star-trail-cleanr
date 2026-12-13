@@ -79,6 +79,7 @@ class ShareStacker:
         self.after_vid = None         # canvas after-stack (video)
         self._after_folded = set()    # cleaned filenames already folded into the after-stacks
         self.before_built = False
+        self.before_frames_read = 0   # how many originals build_before stacked (Star Log + tests)
         # Plain-English reasons an output could not be built, reported by finalize()
         # in its "skipped" dict so the GUI can tell the user instead of ending the
         # run with nothing and no explanation (the silent-empty path a v2.76 Windows
@@ -110,8 +111,16 @@ class ShareStacker:
         return True
 
     # ── before stack (originals, available at run start) ───────────────────────
-    def build_before(self, should_abort=None):
+    def build_before(self, should_abort=None, run_frames=None):
         """Walk the ORIGINAL frames and fold them into the two "before" stacks.
+
+        `run_frames`: the exact frame paths THIS run cleans (the same list the
+        engine's manifest holds). When given, only those originals are stacked, run
+        through the same listing as the cleaned side (one per shot, same test-shot
+        skip), so before and after show the same frames. Without it every original in
+        the folder is stacked, which on a 22-frame test of a 1,560-frame folder read
+        all 1,560 twice and kept the user waiting 2m 20s after the clean had finished,
+        with a "before" picture that did not match the "after" (2026-12-13).
 
         TWO different pictures come out of the untouched frames:
           * the video's before-half -- the trails still in, shrunk to the canvas;
@@ -133,9 +142,17 @@ class ShareStacker:
             self.before_vid = msc.IncrementalStack("before", canvas=(self._cw, self._img_h))
         if self.want_original_star:
             self.before_full = msc.IncrementalStack("before-full")            # full-res
-        for n in msc._list_frames(self.original_dir):
+        keep = None
+        if run_frames:
+            _wanted = {os.path.normcase(os.path.abspath(str(f))) for f in run_frames}
+
+            def keep(path):
+                return os.path.normcase(os.path.abspath(path)) in _wanted
+        self.before_frames_read = 0
+        for n in msc._list_frames(self.original_dir, keep=keep):
             if should_abort and should_abort():
                 return
+            self.before_frames_read += 1
             p = os.path.join(self.original_dir, n)
             if self.before_vid is not None:
                 self.before_vid.feed_path(p)

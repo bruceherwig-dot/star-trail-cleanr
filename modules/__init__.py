@@ -12,10 +12,14 @@ What lives in this package (the actual working code of the pipeline):
     satellite trails in each frame (the YOLO + SAHI tiled detection).
   - ``trail_grouper.py`` / ``crossing_splitter.py`` / ``slope_match.py`` —
     clean up and organize those raw detections into trail shapes.
-  - ``repair.py`` / ``clean_sky.py`` — the "Star Bridge" repair that borrows
-    clean sky and stars from neighbor frames, plus the sky-color fill.
-  - ``hot_pixels.py`` — find and fix camera hot pixels.
-  - ``align.py`` — frame alignment helpers.
+  - ``repair.py`` — the "Star Bridge" repair that borrows clean sky and stars
+    from neighbor frames.
+  - ``hot_pixels.py`` / ``sky_dots.py`` / ``flash_repair.py`` — find and fix
+    camera hot pixels, colored specks and single-frame flashes.
+  - ``align.py`` and ``clean_sky.py`` are KEPT BUT UNUSED: nothing in the app
+    imports them. They belong to retired repair methods.
+
+ARCHITECTURE.md (one folder up) lists every file here with its job.
   - ``io_safe.py`` / ``frame_list.py`` / ``user_folder.py`` — safe image
     reading/writing, building the ordered list of frames, and locating the
     user's app data folder.

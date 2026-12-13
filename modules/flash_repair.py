@@ -134,12 +134,14 @@ def usual_colour(n_frames, read_frame, size):
 
 
 def _local_med_sigma(g, x, y):
+    """The sky's usual brightness around (x, y) and how much it normally varies, measured over a 29 px square in a way one bright star cannot skew."""
     win = g[max(0, y - 14):y + 15, max(0, x - 14):x + 15].astype(np.float64)
     med = float(np.median(win))
     return med, max(1.0, 1.4826 * float(np.median(np.abs(win - med))))
 
 
 def _excess(g, x, y):
+    """How far the brightest pixel near (x, y) rises above the usual sky there, returned with the sky's normal variation so callers can judge "how many noise-widths"."""
     med, sg = _local_med_sigma(g, x, y)
     return float(g[max(0, y - 3):y + 4, max(0, x - 3):x + 4].max()) - med, sg
 
@@ -193,6 +195,7 @@ def _still_there(g0, gp, gn, x, y):
 
 
 def _both_sides_sigma(gp, gn, x, y):
+    """How bright (x, y) is in the frame before and the frame after, each in noise-widths above its own sky. Bright on BOTH sides means a twinkling star, not a flash."""
     out = []
     for g in (gp, gn):
         med, sg = _local_med_sigma(g, x, y)
@@ -238,6 +241,7 @@ class StarReference:
     star-relative cutoff comes from here, so nothing is a number from one camera."""
 
     def __init__(self, frames, fg):
+        """Measure this sequence's own stars on a few sample frames: their sharpness, colour fringe and length, the yardsticks every later test is judged against."""
         feats, chroma, lens = [], [], []
         for img in frames:
             g = chan_max(img)
@@ -273,14 +277,17 @@ class StarReference:
 
 
 class Flag:
+    """One flash the sky pass decided to repair: which frame, where, how much brighter than its neighbours (contrast), how far to look around it (half), whether colour alone gave it away, and its exact pixels."""
     __slots__ = ("frame", "x", "y", "contrast", "half", "colour", "pix")
 
     def __init__(self, frame, x, y, contrast, half, colour, pix=None):
+        """Store one flag; see the class note for what each field means."""
         self.frame, self.x, self.y = frame, x, y
         self.contrast, self.half, self.colour = contrast, half, colour
         self.pix = pix          # (ys, xs) of the flash's own pixels: ONLY these are repaired, never a star beside it
 
     def __repr__(self):
+        """Short readable form for logs and test failures."""
         return "Flag(frame=%d, x=%d, y=%d, contrast=%d, colour=%s)" % (
             self.frame, self.x, self.y, self.contrast, self.colour)
 
@@ -291,6 +298,7 @@ class FlashResult:
     find blinking defects. `bail` is None, or the plain-English reason nothing was done."""
 
     def __init__(self):
+        """Start empty; find_flashes fills every field as it goes."""
         self.flags = []
         self.colour_flags = []
         self.removed = collections.Counter()
@@ -323,10 +331,12 @@ def find_flashes(n_frames, read_frame, fg_mask=None, progress=None, threads=4):
     cache = {}
 
     def prefetch(i):
+        """Start reading frame i on a background thread, once, if it exists."""
         if 0 <= i < n_frames and i not in futs:
             futs[i] = pool.submit(read_frame, i)
 
     def get(i):
+        """Frame i (clamped to the sequence) and its brightest-channel picture, from the cache; an unreadable frame stands in as its neighbour."""
         i = min(max(i, 0), n_frames - 1)
         if i not in cache:
             prefetch(i)
@@ -368,6 +378,7 @@ def find_flashes(n_frames, read_frame, fg_mask=None, progress=None, threads=4):
     colour_flags = []
 
     def process(k):
+        """Judge frame k's raw candidates once its neighbours are in the cache: drop lighting events, moving objects, streaks, smooth (star-like) points, stars still visible next frame and twinkling stars; keep the rest as flags."""
         lst = raw_by.get(k, [])
         if not lst:
             return
@@ -459,6 +470,7 @@ def find_flashes(n_frames, read_frame, fg_mask=None, progress=None, threads=4):
         lst = []
 
         def around(g, pt, r=4):
+            """Brightest pixel within r px of point pt in image g (0 when pt falls off the frame). Used to ask: is there a star where this one would have moved to?"""
             xx, yy = int(round(pt[0])), int(round(pt[1]))
             if 0 <= xx < W and 0 <= yy < H:
                 return int(g[max(0, yy - r):yy + r + 1, max(0, xx - r):xx + r + 1].max())
@@ -530,6 +542,7 @@ def find_flashes(n_frames, read_frame, fg_mask=None, progress=None, threads=4):
 
 # ── blinking sensor defects ───────────────────────────────────────────────────
 def _bursts(frames, gap):
+    """How many separate bursts the frame numbers form, counting a new burst whenever more than `gap` frames pass with nothing. A blinking defect fires in many bursts across the night; a star's colour fringe fires in one."""
     fr = sorted(frames)
     runs = 1
     for a, b in zip(fr, fr[1:]):
@@ -692,10 +705,12 @@ def repair_stack(stack, n_frames, read_frame, flags, defects, threads=4, progres
     futs = {}
 
     def prefetch(i):
+        """Start reading frame i on a background thread, once, if it exists."""
         if 0 <= i < n_frames and i not in futs:
             futs[i] = pool.submit(read_frame, i)
 
     def frame(i):
+        """Frame i (clamped to the sequence), or None when it is unreadable or a different size."""
         i = min(max(i, 0), n_frames - 1)
         prefetch(i)
         img = futs[i].result()
@@ -784,6 +799,7 @@ class GroundResult:
     """Specks on the (static) ground. `bail` is None, or why nothing was done there."""
 
     def __init__(self):
+        """Start empty; find_ground_specks fills every field as it goes."""
         self.spots = []              # (x, y)
         self.burst_frames = set()    # frames where the whole ground changed (lighting events)
         self.candidates = 0
@@ -968,6 +984,7 @@ MARKER_COUNTS = "FLASHFINDER_COUNTS:"
 
 
 def _n(count, one, many):
+    """"1 flash" / "3 flashes": a count with the right singular or plural word."""
     return "%d %s" % (count, one if count == 1 else many)
 
 
@@ -1054,6 +1071,7 @@ def run_on_folder(cleaned_dir, names, stack, fg_mask, read_path, say=print, thre
     n = len(paths)
 
     def rd(i):
+        """Read frame i for the passes above; an unreadable file comes back as None instead of stopping the run."""
         # Timed and counted (permanent, 2026-11-19): reads run on several threads, so
         # "flashes.read" is the seconds summed over all of them, not wall-clock time.
         t0 = time.perf_counter()

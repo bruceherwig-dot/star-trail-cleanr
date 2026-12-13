@@ -44,6 +44,48 @@ HOW ONE RUN GOES
   4. At the end, build the share outputs (star trail stack, before/after video)
      and, if the user opted in, send one anonymous usage report.
 
+MAP OF THIS FILE (top to bottom; search for the names, line numbers drift)
+  Before any window
+    - Worker mode and launch guards       the `--cleanr-worker` switch at the top,
+                                          crash reporting, the pre-launch update check
+    - "── Run-time estimate"              the ballpark shown before a run
+    - "── Theme system", "── Text style"  colors, light/dark switching, one definition
+                                          of how headings and body text look
+    - small helpers                       folder opening, star trail file naming, which
+                                          model to load, time formatting, engine error
+                                          messages a person can act on
+  Background jobs (QThread classes, so the window never freezes)
+    - CleanerWorker      THE RUN: scans the folder, plans batches, writes the frame
+                         manifest, runs the engine once per batch, parses its progress,
+                         handles stop/cancel. Its `run` method is the heart of the app.
+    - UpdateCheckThread, ModelUpdateCheckThread, ModelDownloadThread   updates
+    - NvidiaDetectThread, BestDeviceThread, GpuPackInstallThread       graphics card
+    - ShareStackThread, ShareRenderThread   the star trail and before/after video
+                                            built alongside the clean
+  MainWindow (the main window; its parts in order)
+    - header, tab bar (Main, FAQ, About, Settings), window size and position
+    - "── FAQ tab", "── Settings tab", "── About tab"
+    - "── Banner" and the update banner, the model update card, the NVIDIA banner
+    - "── Setup page"      the six numbered steps and the Clean My Stars! button
+    - "── Process page"    the run screen: progress bars, Star Log, Cancel
+    - "── Browse / validation", "── Step 4 Frame Range"   reacting to folder and
+                            frame choices; checks before a run may start
+    - "── Mask editor"     opening the foreground mask painter
+    - "── Run"             starting a run, receiving its progress and stats, the
+                           run summary file, opening the finish window at the end
+  After a run (the Star Trail & Timelapse window)
+    - TimelapsePanel       the Timelapse tab
+    - FrameRangeSlider, FrameRangeRow   the two-grip Frame Range bar (Step 4 and
+                                        both maker tabs)
+    - StarTrailPanel       the Star Trail tab
+    - SummaryPanel         the Summary tab: run numbers, Open Cleaned Folder, the
+                           before/after clip, share and feature invitations
+    - CreatorWindow        the window holding those three tabs
+    - MaskEditorWindow     the window around the foreground mask painter
+  At the very end
+    - "── Single instance"  stops a second copy of the app from opening
+    - the startup code that builds the app and shows MainWindow
+
 WHERE THE REST LIVES
   - astro_clean_v5.py     the cleaning engine (detect + repair), one batch per run
   - modules/              the real work: detection, repair, image IO, updates
@@ -175,10 +217,11 @@ from PySide6.QtWidgets import (
     QLabel, QLineEdit, QPushButton, QComboBox, QProgressBar,
     QTextEdit, QFileDialog, QStackedWidget, QCheckBox, QFrame,
     QSpinBox, QTabWidget, QTextBrowser, QScrollArea, QMessageBox, QDialog, QSlider,
+    QGridLayout,
 )
 import queue
 from PySide6.QtCore import Qt, QThread, Signal, QSettings, QTimer, QProcess
-from PySide6.QtGui import QFont, QPixmap, QIcon, QPalette, QColor, QPainter, QIntValidator
+from PySide6.QtGui import QFont, QPixmap, QIcon, QPalette, QColor, QPainter, QIntValidator, QFontMetrics
 
 from mask_painter import MaskPainterWidget
 
@@ -630,17 +673,30 @@ def _restyle_all_widgets(old_mode, new_mode):
             pass
 
 
-def _secondary_btn_css():
-    """Return the stylesheet string for the app's grey "secondary" buttons
-    (Browse, Open Folder, etc.). Pulls its colors from the current theme
-    globals, so it must be called at widget-creation time (after _apply_theme
-    has set the mode) for the button to match light/dark mode."""
+def _outline_btn_css(font_px=15, bold=False, extra=""):
+    """The look of every clickable button that is not the main action: brand-blue
+    outline and text on a see-through background, a light blue fill on hover.
+    These used to be solid dark grey, and Bruce pointed out (2026-12-13) that grey
+    reads as "switched off" -- the switched-off look is the faded grey below, and
+    now ONLY a switched-off button is grey. The background is see-through, so the
+    same style works in light and dark mode. Theme colours (the disabled grey and
+    muted text) are read at call time, so call it when the button is built."""
+    weight = "font-weight: bold; " if bold else ""
     return (
-        f"QPushButton {{ background-color: {SECONDARY_BTN_BG}; color: white; "
-        f"font-size: 15px; border-radius: 6px; border: none; padding: 0 8px; }}"
-        f"QPushButton:hover {{ background-color: {DISABLED_BTN_HOVER}; }}"
-        f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; color: {MUTED_TEXT}; }}"
+        f"QPushButton {{ background-color: transparent; color: {BRAND_HEADING_BLUE}; "
+        f"border: 2px solid {BRAND_HEADING_BLUE}; border-radius: 6px; "
+        f"font-size: {font_px}px; {weight}padding: 0 8px; {extra}}}"
+        f"QPushButton:hover {{ background-color: rgba(26, 111, 196, 0.14); }}"
+        f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; color: {MUTED_TEXT}; "
+        f"border: 2px solid {DISABLED_BTN_BG}; }}"
     )
+
+
+def _secondary_btn_css():
+    """Return the stylesheet for the app's secondary buttons (Browse, Open Folder,
+    the Open buttons on the Star Trail and Timelapse tabs): the blue outline of
+    _outline_btn_css. Call it at widget-creation time, after _apply_theme."""
+    return _outline_btn_css(15)
 
 
 def _star_trail_builds(baseline_path, cleaned_folder):
@@ -1487,6 +1543,10 @@ class CleanerWorker(QThread):
     bad_file_prompt = Signal(str, str)  # path, diagnosis — main thread shows the modal
     too_many_bad_files = Signal(int)   # count — main thread shows the final notice
     frames_filter_prompt = Signal(dict)  # info dict — main thread shows the modal explaining skipped frames
+    # The exact frame paths this run cleans, sent once the list is settled (the same
+    # list the engine's manifest holds). The before/after stacker waits for it so the
+    # "before" side stacks only these frames, not the whole folder (2026-12-13).
+    frames_planned = Signal(list)
     error = Signal(str)
     done = Signal(str)
 
@@ -1851,6 +1911,9 @@ class CleanerWorker(QThread):
                 self._frame_manifest = _mf.name
             except Exception:
                 self._frame_manifest = None  # fall back to the worker's own listing
+            # Tell the before/after stacker which frames this run cleans. Sent whether
+            # or not the manifest file could be written: this is the run's list either way.
+            self.frames_planned.emit([str(f) for f in frames])
 
             # Stash skipped counts so the run summary can show them.
             self._skipped_resolution_count = len(mismatched)
@@ -3009,6 +3072,11 @@ class ShareStackThread(QThread):
         self._q = queue.Queue()
         self._aborted = False
 
+    def set_run_frames(self, frames):
+        """The run's exact frame list (see CleanerWorker.frames_planned). run() waits
+        for this before building the "before" stacks."""
+        self._q.put(("frames", list(frames)))
+
     def notify_batch_done(self):
         """Called at each batch boundary: fold any newly-cleaned frames into the after-stack."""
         self._q.put("scan")
@@ -3032,9 +3100,31 @@ class ShareStackThread(QThread):
         trail + video from the finished stacks and emits done(produced); on error it
         emits failed(msg); on abort (cancel) it returns quietly with no output."""
         try:
-            self._stacker.build_before(should_abort=self._abort_check)   # originals, available now
+            # Wait for the run's frame list (it arrives within a second or so of the
+            # start, before the first batch ends) so the "before" side stacks ONLY the
+            # frames being cleaned. If anything else arrives first, or nothing comes in
+            # 60 s, fall back to the whole folder rather than hang.
+            run_frames, pending = None, []
+            try:
+                while True:
+                    msg = self._q.get(timeout=60)
+                    if self._aborted:
+                        return
+                    if isinstance(msg, tuple) and msg[0] == "frames":
+                        run_frames = msg[1]
+                        break
+                    pending.append(msg)      # a scan or done before the list: keep it, stop waiting
+                    break
+            except queue.Empty:
+                pass
+            self._stacker.build_before(should_abort=self._abort_check,
+                                       run_frames=run_frames)
+            for msg in pending:
+                self._q.put(msg)
             while True:
                 cmd = self._q.get()
+                if isinstance(cmd, tuple):   # a frame list arriving late: already built
+                    continue
                 if self._aborted:
                     return
                 if cmd == "scan":
@@ -3183,11 +3273,15 @@ class MainWindow(QMainWindow):
         self._tabs = QTabWidget()
         self._tabs.tabBar().setExpanding(True)
         self._tabs.tabBar().setDocumentMode(True)
+        # min-width 120 (+40 padding = 160 per tab, 640 for all four) so every tab fits
+        # the window's 720 px minimum. At 200 the bar needed 960 and Settings slid
+        # behind a scroll arrow on narrow windows (2026-12-13). The tabs still stretch
+        # to fill the bar (setExpanding), so normal-width windows look the same.
         self._tabs.setStyleSheet(
             f"QTabWidget::pane {{ border: none; background: palette(window); }}"
             "QTabBar { qproperty-drawBase: 0; }"
             f"QTabBar::tab {{ background: {BRAND_TAB_INACTIVE_BG}; color: {BRAND_TAB_INACTIVE_FG}; padding: 14px 20px; "
-            "font-size: 19px; font-weight: bold; border: none; min-width: 200px; }"
+            "font-size: 19px; font-weight: bold; border: none; min-width: 120px; }"
             f"QTabBar::tab:selected {{ background: {BRAND_TAB_ACTIVE_BG}; color: {BRAND_TAB_ACTIVE_FG}; }}"
             f"QTabBar::tab:hover:!selected {{ background: {BRAND_TAB_HOVER_BG}; color: {BRAND_TAB_ACTIVE_FG}; }}"
         )
@@ -3431,12 +3525,7 @@ class MainWindow(QMainWindow):
         check_btn.setFixedHeight(34)
         check_btn.setFixedWidth(200)
         check_btn.setCursor(Qt.PointingHandCursor)
-        check_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {SECONDARY_BTN_BG}; color: white; "
-            f"font-size: 13px; font-weight: bold; border-radius: 6px; border: none; }}"
-            f"QPushButton:hover {{ background-color: {DISABLED_BTN_HOVER}; }}"
-            f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; color: {MUTED_TEXT}; }}"
-        )
+        check_btn.setStyleSheet(_outline_btn_css(13, bold=True))
         check_btn.clicked.connect(self._on_check_for_updates)
         self._check_updates_btn = check_btn
 
@@ -3497,11 +3586,7 @@ class MainWindow(QMainWindow):
         gpu_btn.setFixedHeight(34)
         gpu_btn.setFixedWidth(200)
         gpu_btn.setCursor(Qt.PointingHandCursor)
-        gpu_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {SECONDARY_BTN_BG}; color: white; "
-            f"font-size: 13px; font-weight: bold; border-radius: 6px; border: none; }}"
-            f"QPushButton:hover {{ background-color: {DISABLED_BTN_HOVER}; }}"
-        )
+        gpu_btn.setStyleSheet(_outline_btn_css(13, bold=True))
         gpu_btn.clicked.connect(self._on_nvidia_download_clicked)
         self._gpu_download_btn = gpu_btn
 
@@ -3568,11 +3653,7 @@ class MainWindow(QMainWindow):
         gpu_restart_btn.setFixedHeight(34)
         gpu_restart_btn.setFixedWidth(290)
         gpu_restart_btn.setCursor(Qt.PointingHandCursor)
-        gpu_restart_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {SECONDARY_BTN_BG}; color: white; "
-            f"font-size: 13px; font-weight: bold; border-radius: 6px; border: none; }}"
-            f"QPushButton:hover {{ background-color: {DISABLED_BTN_HOVER}; }}"
-        )
+        gpu_restart_btn.setStyleSheet(_outline_btn_css(13, bold=True))
         gpu_restart_btn.clicked.connect(self._relaunch)
         gpu_restart_btn.setVisible(False)
         self._gpu_restart_btn = gpu_restart_btn
@@ -5009,6 +5090,10 @@ class MainWindow(QMainWindow):
             f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>(.JPG, .TIF 8/16-bit, .INSP, and RAW)</span>"
         )
         step1.setTextFormat(Qt.RichText)
+        # Wrap, so a narrow window moves the gray note to a second line instead of
+        # pushing the whole page off the right edge. Unwrapped, Step 6 alone needed
+        # 1,155 px and cut off the Open Folder buttons on 1280-wide laptops (2026-12-13).
+        step1.setWordWrap(True)
         # Mirror row_in's 4:2 stretch proportions (field=4, buttons=1+1) so the
         # count label's slot sits exactly over the Browse + Open Folder buttons
         # and the centered text stays centered over them at any window width.
@@ -5048,6 +5133,8 @@ class MainWindow(QMainWindow):
             f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>(default: a \u2018Cleaned\u2019 folder inside your originals)</span>"
         )
         step2.setTextFormat(Qt.RichText)
+        # Wraps on narrow windows; see the note at Step 1.
+        step2.setWordWrap(True)
         layout.addWidget(step2)
 
         row_out = QHBoxLayout()
@@ -5075,6 +5162,8 @@ class MainWindow(QMainWindow):
             f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>Not required, but helpful: keeps the AI focused on the sky</span>"
         )
         step3.setTextFormat(Qt.RichText)
+        # Wraps on narrow windows; see the note at Step 1.
+        step3.setWordWrap(True)
         layout.addWidget(step3)
 
         mask_row = QHBoxLayout()
@@ -5102,6 +5191,8 @@ class MainWindow(QMainWindow):
             f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>Recommended: test a small batch before doing a full run</span>"
         )
         step4.setTextFormat(Qt.RichText)
+        # Wraps on narrow windows; see the note at Step 1.
+        step4.setWordWrap(True)
         layout.addWidget(step4)
 
         self._frame_limit = QComboBox()
@@ -5157,6 +5248,8 @@ class MainWindow(QMainWindow):
             f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>File format and quality</span>"
         )
         step5.setTextFormat(Qt.RichText)
+        # Wraps on narrow windows; see the note at Step 1.
+        step5.setWordWrap(True)
         layout.addWidget(step5)
 
         hp_row = QHBoxLayout()
@@ -5211,6 +5304,8 @@ class MainWindow(QMainWindow):
             f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>Processing time depends on frame count, pixel count of your frames, and computer speed</span>"
         )
         step6.setTextFormat(Qt.RichText)
+        # Wraps on narrow windows; see the note at Step 1.
+        step6.setWordWrap(True)
         layout.addWidget(step6)
 
         # This describes what happens AFTER cleaning, so it belongs under the
@@ -5542,11 +5637,9 @@ class MainWindow(QMainWindow):
 
         self._cancel_btn = QPushButton("Cancel Cleaning")
         self._cancel_btn.setFixedHeight(60)
-        self._cancel_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {SECONDARY_BTN_BG}; color: white; font-size: 26px; "
-            f"font-weight: bold; border-radius: 6px; border: none; }}"
-            f"QPushButton:hover {{ background-color: {DISABLED_BTN_HOVER}; }}"
-        )
+        # Blue outline, not solid grey: grey reads as "switched off", and Cancel must
+        # look usable during a run (2026-12-13). Still quieter than the solid buttons.
+        self._cancel_btn.setStyleSheet(_outline_btn_css(26, bold=True))
         self._cancel_btn.clicked.connect(self._cancel_run)
         btn_row.addWidget(self._cancel_btn, 2)
 
@@ -5939,6 +6032,16 @@ class MainWindow(QMainWindow):
         first, last = os.path.basename(sel[0]), os.path.basename(sel[-1])
         n = len(sel)
         total = len(self._step4_ordered)
+        # A remembered number bigger than this folder (75 on a 35-frame folder) read
+        # as if the app would clean frames that do not exist. The run just cleans
+        # them all, so say so here rather than change the number, which would also
+        # overwrite the saved choice for the next, bigger folder (2026-12-13).
+        asked = self._frame_limit.currentText().strip()
+        if asked.isdigit() and int(asked) > n and n == total - self._step4_range.start():
+            self._step4_names.setText(
+                f"This folder has only {n:,} frames in range, so all {n:,} will be "
+                f"cleaned: {first} to {last}")
+            return
         if n == 1:
             self._step4_names.setText(f"Cleaning 1 of {total:,} frames: {first}")
         else:
@@ -6827,6 +6930,7 @@ class MainWindow(QMainWindow):
         self.worker.bad_file_prompt.connect(self._on_bad_file_prompt)
         self.worker.too_many_bad_files.connect(self._on_too_many_bad_files)
         self.worker.frames_filter_prompt.connect(self._on_frames_filter_prompt)
+        self.worker.frames_planned.connect(self._on_frames_planned)
         self.worker.trail_count_update.connect(self._on_trail_count_update)
         self._trail_counter_label.setText("0 Trails Cleaned")
         self._trail_counter_label.setStyleSheet(
@@ -6840,6 +6944,13 @@ class MainWindow(QMainWindow):
         # Build the star trail / video stacks in parallel with the run (no-op if both
         # checkboxes are off), so the results are ready the moment cleaning finishes.
         self._start_share_stacker(folder, output)
+
+    def _on_frames_planned(self, frames):
+        """The run has settled exactly which frames it cleans: hand that list to the
+        before/after stacker, which waits for it before stacking the originals."""
+        t = getattr(self, "_share_stack_thread", None)
+        if t is not None:
+            t.set_run_frames(frames)
 
     def _cancel_run(self):
         """Cancel Cleaning button. Tell the worker to stop (which kills its
@@ -7122,14 +7233,12 @@ class MainWindow(QMainWindow):
         self._trail_counter_label.setStyleSheet(
             f"font-size: 22px; font-weight: bold; color: {color};"
         )
-        # Shared call-to-action so both summary variants stay in step.
-        stack_cta = (
-            "<b>Ready for the fun part!</b><br>"
-            "Your star trail is already saved! Watch the before and after below, then "
-            "see your star trail on the next tab. Prefer to do it yourself? Load the "
-            "cleaned frames into your favorite stacker<br>"
-            "(StarStaX, Sequator, Photoshop, etc.)."
-        )
+        # Shared closing line so both summary variants stay in step. It used to be a
+        # "Ready for the fun part! ... Prefer to do it yourself? Load the cleaned
+        # frames into your favorite stacker" paragraph; a user (Francesco, 2026-12)
+        # read it and still did not realise his cleaned photos had been saved. The
+        # Summary tab puts the Open Cleaned Folder button directly under this line.
+        stack_cta = SUMMARY_SAVED_LINE
         if total_trails <= 0:
             self._stats_trail_line = (
                 f"Sky was clean. No airplane or satellite trails found<br>"
@@ -7827,12 +7936,7 @@ class MainWindow(QMainWindow):
 
         close_btn = QPushButton("Close")
         close_btn.setFixedHeight(44)
-        close_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {SECONDARY_BTN_BG}; color: white; "
-            f"font-size: 18px; font-weight: bold; border-radius: 6px; border: none; "
-            f"padding: 0 24px; }}"
-            f"QPushButton:hover {{ background-color: {DISABLED_BTN_HOVER}; }}"
-        )
+        close_btn.setStyleSheet(_outline_btn_css(18, bold=True, extra="padding: 0 24px; "))
         close_btn.clicked.connect(dlg.accept)
         btn_row.addWidget(close_btn)
         v.addLayout(btn_row)
@@ -8414,6 +8518,12 @@ class TimelapsePanel(QWidget):
     button that opens the finished mp4. Choices are remembered for next time."""
 
     def __init__(self, cleaned_folder, original_folder=None, star_path=None, parent=None):
+        """Build the Timelapse tab, top to bottom: the preview of finished timelapses
+        (with arrows to page through them), then one row per choice -- Source,
+        Frame Range, Style, Size, Quality, Frame rate, Smoothing, Format -- then the
+        size/space estimate line, the Create Timelapse button and the two Open
+        buttons. Every choice opens at its default each time (see _restore_choices).
+        Rendering runs as a separate process; nothing heavy happens here."""
         super().__init__(parent)
         self._cleaned = cleaned_folder
         self._original = original_folder
@@ -9252,38 +9362,72 @@ class FrameRangeRow(QWidget):
     def __init__(self, label_w, total, min_keep, parent=None, skip_words=False):
         super().__init__(parent)
         self._min_keep = int(min_keep)
-        # skip_words (Step 4): the two numbers read "Skip first 158" / "Skip last 0"
-        # instead of "-158" / "0", which looked like frame numbers on that screen.
+        # The two numbers read "Skip first 158" / "Skip last 0" on every tab. Bare
+        # "-158" / "0" looked like frame numbers: first fixed on Step 4, then on the
+        # Star Trail and Timelapse tabs too (2026-12-13). `skip_words` now only marks
+        # Step 4, which says the frame count under the bar instead of inside it.
         self._skip_words = bool(skip_words)
         self.slider = FrameRangeSlider(max(1, total), min_keep)
-        if self._skip_words:
-            self.slider._show_count = False  # Step 4 says the count under the bar instead
+        # The "Using N of M frames" count sits on a line UNDER the bar on every tab,
+        # never in a box inside it: once the side labels became words, the bar on a
+        # narrow Star Trail window was shorter than the box and the box spilled over
+        # both grips (Bruce, 2026-12-13). Step 4 has its own line under the bar (with
+        # the file names), so it gets no count line here.
+        self.slider._show_count = False
         self._lo, self._hi = QLabel("0"), QLabel("0")
         for n in (self._lo, self._hi):
-            n.setFixedWidth(112 if self._skip_words else 44)
-            n.setAlignment(Qt.AlignCenter)
             n.setStyleSheet(f"color: {BRAND_HEADING_BLUE}; font-weight: bold;")
         lab = QLabel("Frame Range")
         lab.setFixedWidth(label_w)
         lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         f = lab.font(); f.setBold(True); lab.setFont(f)
-        r = QHBoxLayout(self)
+        r = QGridLayout(self)
         r.setContentsMargins(0, 0, 0, 0)
-        r.addWidget(lab)
-        r.addWidget(self._lo)
-        r.addWidget(self.slider, 1)
-        r.addWidget(self._hi)
+        r.setVerticalSpacing(2)
+        r.setHorizontalSpacing(8)
+        r.addWidget(lab, 0, 0)
+        self._count = None
+        if self._skip_words:
+            # Step 4 (main window, plenty of width): "Skip first" and "Skip last" beside
+            # the bar; the line under it, with the file names, belongs to Step 4.
+            for n, al in ((self._lo, Qt.AlignRight), (self._hi, Qt.AlignLeft)):
+                n.setFixedWidth(112)
+                n.setAlignment(al | Qt.AlignVCenter)
+            r.addWidget(self._lo, 0, 1)
+            r.addWidget(self.slider, 0, 2)
+            r.addWidget(self._hi, 0, 3)
+            r.setColumnStretch(2, 1)
+        else:
+            # Star Trail and Timelapse tabs: the bar gets the whole row, and ONE line
+            # under it reads "Skip first 0 ... Using N of M frames ... Skip last 0",
+            # each word under the grip it describes. Beside the bar, the two labels
+            # left the narrowest Star Trail window too little room and "Skip last"
+            # ran into the right grip (Bruce, 2026-12-13).
+            self._count = QLabel("")
+            self._count.setAlignment(Qt.AlignCenter)
+            self._count.setStyleSheet(f"color: {MUTED_TEXT}; font-size: 13px;")
+            self._lo.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+            self._hi.setAlignment(Qt.AlignRight | Qt.AlignTop)
+            under = QHBoxLayout()
+            under.setContentsMargins(0, 0, 0, 0)
+            under.addWidget(self._lo)
+            under.addStretch(1)
+            under.addWidget(self._count)
+            under.addStretch(1)
+            under.addWidget(self._hi)
+            r.addWidget(self.slider, 0, 1)
+            r.addLayout(under, 1, 1)
+            r.setColumnStretch(1, 1)
         self.slider.changed.connect(self._show)
         self._show(0, 0)
         self.setVisible(total > min_keep)
 
     def _show(self, start, end):
-        if self._skip_words:
-            self._lo.setText(f"Skip first {start}")
-            self._hi.setText(f"Skip last {end}")
-            return
-        self._lo.setText(f"-{start}" if start else "0")
-        self._hi.setText(f"-{end}" if end else "0")
+        self._lo.setText(f"Skip first {start}")
+        self._hi.setText(f"Skip last {end}")
+        if self._count is not None:
+            self._count.setText(
+                f"Using {self.slider.used():,} of {self.slider._total:,} frames")
 
     def set_total(self, total):
         self.slider.set_total(total, self._min_keep)
@@ -9330,6 +9474,12 @@ class StarTrailPanel(QWidget):
     the frames' own format is already sitting on disk."""
 
     def __init__(self, cleaned_folder, star_path, original_folder=None, parent=None):
+        """Build the Star Trail tab, top to bottom: the preview of finished star trails
+        (with arrows to page through them), then Source, Frame Range, Star Trail Style
+        (Normal, Comet Mode, Fading Ends, each with its own length choice), Smooth &
+        Thicken, Brightness, Format, the hot-pixel and speck checkbox, the Create Star
+        Trail button and the two Open buttons. What each choice means is in the class
+        note above. Building runs as a separate process; nothing heavy happens here."""
         super().__init__(parent)
         self._cleaned = cleaned_folder
         # The uncleaned input frames, for the Source choice (mirrors the
@@ -10299,26 +10449,38 @@ class _VideoThumb(QWidget):
 # spent about 40 px of window height on air; this keeps them visibly apart for less.
 _SUMMARY_GAP = "<div style='font-size:4px;'>&nbsp;</div>"
 
+# The last line of every run summary; the Open Cleaned Folder button sits right under it.
+SUMMARY_SAVED_LINE = "<b>Your cleaned photos are saved, full size.</b>"
+
 def _tidy_summary_html(html):
     """The summary text as the Summary tab shows it, whether it was just built or was
     saved from an earlier run (the app keeps the last run's text so the tab still
     has real numbers after a restart, and that saved copy predates any change made
     to how the text is built).
 
-    Same words, two small changes of place:
+    Three small changes:
+      * a copy saved before 2026-12-13 ends with the old "Ready for the fun part!
+        ... Prefer to do it yourself?" paragraph; that paragraph is swapped for
+        SUMMARY_SAVED_LINE, so every run, old or new, reads the same;
       * the gray "Thought it'd take X. Took Y." line moves from the very bottom to
-        just above "Ready for the fun part!", so the time figures read together
-        and the line is no longer stranded under everything else;
+        just above that saved-photos line, so the time figures read together and
+        the saved line sits last, right above the Open Cleaned Folder button;
       * blank-line gaps between blocks become the shorter _SUMMARY_GAP.
     Text that does not have those pieces is returned unchanged, apart from the
     gaps."""
     import re
     if not html:
         return html
+    # The old paragraph runs from its bold heading to the next blank-line gap, the
+    # timing line, or the end of the text.
+    html = re.sub(r"<b>Ready for the fun part!</b>.*?"
+                  r"(?=<br><br>|<br><div style='font-size:\d+px;'>&nbsp;</div>"
+                  r"|<span style='font-size:14px; color:[^']*;'>Thought it'd take|$)",
+                  lambda _m: SUMMARY_SAVED_LINE, html, count=1, flags=re.S)
     m = re.search(r"(?:<br>(?:<br>|<div style='font-size:\d+px;'>&nbsp;</div>))?"
                   r"<span style='font-size:14px; color:[^']*;'>Thought it'd take.*?</span>\s*$",
                   html, re.S)
-    ready = html.find("<b>Ready for the fun part!</b>")
+    ready = html.find(SUMMARY_SAVED_LINE)
     if m and 0 <= ready < m.start():
         timing = html[m.start():m.end()]
         timing = re.sub(r"^(?:<br>(?:<br>|<div[^>]*>&nbsp;</div>))", "", timing)
@@ -10341,6 +10503,13 @@ class SummaryPanel(QWidget):
 
     def __init__(self, summary_html, on_open_folder, video_path="", parent=None,
                  on_pick_tab=None):
+        """Build the Summary tab, top to bottom: logo and "Your skies are scrubbed!",
+        the run summary (trails found, frames, TIME SAVED, graphics used, timing, and
+        last "Your cleaned photos are saved, full size."), the Open Cleaned Folder
+        button right under it, the before/after clip with its two side notes, the
+        Create a Star Trail / Create a Timelapse buttons, then the share and feature
+        invitations. `summary_html` is tidied first (_tidy_summary_html) so a summary
+        saved by an older version reads the same as a new one."""
         super().__init__(parent)
         self._video_path = video_path or ""
         self._video_lbl = None
@@ -10384,6 +10553,20 @@ class SummaryPanel(QWidget):
             note.setStyleSheet(f"color: {MUTED_TEXT}; font-size: 15px;")
             lay.addWidget(note)
 
+        # Open Cleaned Folder sits directly under the summary, whose last line is
+        # "Your cleaned photos are saved, full size." -- the first thing the eye
+        # lands on, not the bottom of the tab under the share nudges (2026-12-13).
+        self._open_btn = QPushButton("Open Cleaned Folder")
+        self._open_btn.setFixedHeight(48)
+        # Always blue: a user missed that cleaned frames were saved (2026-12-13).
+        self._open_btn.setStyleSheet(_hero_btn_css())
+        if on_open_folder is not None:
+            # clicked emits a `checked` bool; swallow it so on_open_folder runs with NO
+            # args and uses its real folder-path default (passing the bool as the path
+            # made os.path.isdir(False) fail silently -- the button did nothing).
+            self._open_btn.clicked.connect(lambda *_: on_open_folder())
+        lay.addWidget(self._open_btn)
+
         # Divider between the run summary and the brand block below.
         _divider = QFrame()
         _divider.setFrameShape(QFrame.HLine)
@@ -10400,7 +10583,8 @@ class SummaryPanel(QWidget):
         # during the run and always on disk right after one (the completion is held
         # until the in-run stacker finishes rendering it), so the whole block is
         # simply left out when the clip is missing. Sits ABOVE the social-media nudge.
-        lay.addStretch(1)
+        # (No stretch above it any more: the spare height now goes to the bottom of
+        # the tab, so the video sits right under the folder button with no gap.)
         if self._video_path and os.path.isfile(self._video_path):
             _thumb = _VideoThumb(self._video_path, width_px=_SUMMARY_THUMB_W,
                                  max_h=_SUMMARY_THUMB_MAX_H)
@@ -10471,17 +10655,6 @@ class SummaryPanel(QWidget):
         lay.addWidget(self._feature_lbl)
         lay.addStretch(1)
 
-        self._open_btn = QPushButton("Open Cleaned Folder")
-        self._open_btn.setFixedHeight(48)
-        self._open_btn.setStyleSheet(_secondary_btn_css() if on_pick_tab is not None
-                                     else _hero_btn_css())
-        if on_open_folder is not None:
-            # clicked emits a `checked` bool; swallow it so on_open_folder runs with NO
-            # args and uses its real folder-path default (passing the bool as the path
-            # made os.path.isdir(False) fail silently -- the button did nothing).
-            self._open_btn.clicked.connect(lambda *_: on_open_folder())
-        lay.addWidget(self._open_btn)
-
         _make_labels_selectable(self)
         # Keep the website/email + video links clickable (the selectable pass drops link flags).
         self._feature_lbl.setTextInteractionFlags(
@@ -10517,6 +10690,9 @@ class CreatorWindow(QDialog):
 
     def __init__(self, cleaned_folder, star_path, original_folder=None,
                  summary_html="", on_open_folder=None, parent=None):
+        """Build the Star Trail & Timelapse window: a full-width tab bar holding the
+        Summary, Star Trail and Timelapse tabs, and the red X in the top-right corner
+        that stops whichever tab has a job running and closes the window."""
         super().__init__(parent)
         self.setWindowTitle("Star Trail CleanR  Star Trail & Timelapse")
         # 520, not 480: the 420 px preview is centred, so at 480 it ends only 30 px from the

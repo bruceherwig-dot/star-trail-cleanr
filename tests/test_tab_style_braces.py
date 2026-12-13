@@ -23,8 +23,11 @@ def test_no_plain_string_ends_a_style_rule_with_a_doubled_bracket():
 
 
 def test_the_tab_rule_lines_are_matched_pairs():
-    for marker in ("min-width: 200px;", "min-width: 120px;"):
-        i = SRC.index("font-size: 19px; font-weight: bold; border: none; " + marker)
-        line = SRC[i:SRC.index("\n", i)]
+    # Every tab rule line (main window and Star Trail & Timelapse window), whatever
+    # its min-width: both are 120px since 2026-12-13, so find them by pattern.
+    lines = re.findall(r"font-size: 19px; font-weight: bold; border: none; min-width: \d+px;[^\n]*",
+                       SRC)
+    assert len(lines) >= 2, "expected the main window's and the creator window's tab rule"
+    for line in lines:
         assert line.rstrip().endswith('}"'), line
         assert not line.rstrip().endswith('}}"'), line

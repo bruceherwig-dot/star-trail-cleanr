@@ -128,25 +128,55 @@ def _words(html):
     return sorted(re.sub(r"<[^>]+>|&nbsp;", " ", html).split())
 
 
-def test_the_time_line_moves_above_ready_for_the_fun_part_and_nothing_else_changes():
+def test_old_paragraph_becomes_the_saved_photos_line_and_time_moves_above_it():
+    """2026-12-13: a user read the old "Ready for the fun part! ... Prefer to do it
+    yourself?" paragraph and still missed that his cleaned photos were saved. A
+    summary saved by an older version must show the new line too."""
     _app()
     import star_trail_cleanr as S
     out = S._tidy_summary_html(_SAVED)
-    assert out.index("Thought it'd take") < out.index("Ready for the fun part!")
-    assert out.index("TIME SAVED") < out.index("Thought it'd take")
-    assert _words(out) == _words(_SAVED), "same words, only moved"
+    assert "Ready for the fun part" not in out and "Create your star trail" not in out
+    assert out.count(S.SUMMARY_SAVED_LINE) == 1
+    assert out.index("TIME SAVED") < out.index("Thought it'd take") \
+        < out.index(S.SUMMARY_SAVED_LINE), "numbers first, saved line last"
+    kept = [w for w in _words(_SAVED) if w not in _words(
+        "<b>Ready for the fun part!</b><br>Create your star trail.")]
+    assert all(w in _words(out) for w in kept), "every number and word of the stats stays"
     assert "<br><br>" not in out, "full blank lines become the shorter gap"
     assert S._tidy_summary_html(out) == out, "tidying twice changes nothing"
+
+
+def test_a_freshly_built_summary_ends_with_the_saved_line():
+    _app()
+    import star_trail_cleanr as S
+    fresh = ("Swept <b>3</b> trails<br>" + S._SUMMARY_GAP + S.SUMMARY_SAVED_LINE
+             + "<br>" + S._SUMMARY_GAP + "<span style='font-size:14px; color:#666;'>"
+             "Thought it'd take <b>1m</b>. Took <b>2m</b>. My apologies.</span>")
+    out = S._tidy_summary_html(fresh)
+    assert out.index("Thought it'd take") < out.index(S.SUMMARY_SAVED_LINE)
+    assert out.rstrip().endswith(S.SUMMARY_SAVED_LINE)
+    assert _words(out) == _words(fresh)
 
 
 def test_text_without_a_time_line_is_left_alone_apart_from_the_gaps():
     _app()
     import star_trail_cleanr as S
-    plain = "Sky was clean.<br><br><b>Ready for the fun part!</b><br>Go."
+    plain = "Sky was clean.<br><br>" + S.SUMMARY_SAVED_LINE
     out = S._tidy_summary_html(plain)
     assert _words(out) == _words(plain)
-    assert out.index("Sky was clean") < out.index("Ready")
+    assert out.index("Sky was clean") < out.index("saved, full size")
     assert S._tidy_summary_html("") == ""
+
+
+def test_open_folder_button_sits_right_under_the_summary():
+    _app()
+    import star_trail_cleanr as S
+    sp = S.SummaryPanel(_SAVED, lambda: None, "")
+    lay = sp.layout()
+    order = [lay.itemAt(i).widget() for i in range(lay.count())]
+    assert sp._open_btn in order
+    i = order.index(sp._open_btn)
+    assert i <= 3, "the button comes right after the heading and the summary, not at the bottom"
 
 
 def test_the_window_remeasures_when_its_width_changes():

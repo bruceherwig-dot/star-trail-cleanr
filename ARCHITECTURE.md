@@ -114,16 +114,50 @@ the code.
 | `build_helper.py` | PyInstaller packaging. Touch with care: dropping a `--collect-all` line here breaks the frozen app for every new install while working perfectly from source. |
 
 ### `modules/` — the real work
-Detection: `detect_trails.py`, `detect_pipeline.py`, `crossing_splitter.py`,
-`trail_grouper.py`, `slope_match.py`, `star_streak.py`
-Repair and cleanup: `repair.py`, `hot_pixels.py`, `sky_dots.py`, `clean_sky.py`,
-`align.py`
+Every file opens with a plain explanation of its job; read that before the code.
+
+Detection: `detect_trails.py`, `detect_pipeline.py`, `trail_grouper.py`,
+`slope_match.py`, `star_streak.py`, plus
+- `crossing_splitter.py` and `crossing_peel.py`: cut a blob of two or more
+  crossing trails into one shape per trail (the peel is the newer method).
+- `star_size.py`: measures how long and fat the stars are in THIS set, so a short
+  real trail is kept and only star-sized pieces are dropped.
+- `mover_rescue.py`: keeps a plane's strobe dash that the star-size rule would
+  otherwise throw away.
+- `static_filter_helpers.py`: checks for the step that throws out fixed objects
+  (rooflines, fence posts) without throwing out a bright trail lying across them.
+- `box_mask.py`: holds each trail's mask as just the small box it covers, not a
+  whole-frame mask (on a busy 22 MP set, those mostly-empty whole-frame masks
+  had been 17.5 GB of a 30.7 GB peak).
+
+Repair and cleanup: `repair.py` (Star Bridge), `hot_pixels.py`, `sky_dots.py`, plus
+- `flash_repair.py`: finds single-frame flashes (cosmic rays, sensor glitches)
+  that would leave a dot in the finished star trail. Used by the star trail
+  builder, not by the per-batch engine.
+
 Plumbing: `io_safe.py` (every image read goes through it), `frame_list.py`
 (single source of truth for what counts as a frame), `workspace.py`,
-`run_logger.py`, `user_folder.py`, `keep_awake.py`
+`run_logger.py`, `user_folder.py`, `keep_awake.py`, plus
+- `insp_carry.py`: keeps an Insta360 `.insp` photo's own camera data when its
+  frame is cleaned.
+- `parallel_read.py` and `read_ahead.py`: read frames from disk a few at a time
+  while earlier ones are being worked on, still handing them over in order.
+- `cpu_threads.py`: lets the AI step use several processor threads when there is
+  no graphics chip to run on (about 3 times faster on those machines).
+
+Measuring: `step_timer.py` (every timed step records its time and counts here),
+`step_guide.py` (one plain sentence per timed step, printed beside the numbers),
+`run_timing_report.py` (adds the batches together into one timing block in the
+Star Log).
+
 Hardware: `nvidia_detect.py`, `gpu_pack.py`
 Updates and telemetry: `update_check.py`, `sparkle_updater.py`,
 `winsparkle_updater.py`, `model_update.py`, `usage_report.py`
+
+**Kept but NOT used by the app:** `align.py` (frame alignment) and `clean_sky.py`
+(a background built from many frames). Both belong to repair methods that were
+retired; nothing in the app or the engine imports them. Do not read them to learn
+how cleaning works today.
 
 ### `scripts/` — release machinery, not shipped in the app
 `publish_appcast.py` (writes and verifies the update feeds),
