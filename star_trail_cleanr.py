@@ -8622,13 +8622,16 @@ class TimelapsePanel(QWidget):
 
         # Source: the original, uncleaned frames (default when we have them) or the
         # cleaned frames. "Original" is only offered when we actually have that
-        # folder; without it the only choice is Cleaned. Bruce's call, 2026-09-30:
-        # the originals carry the most movement, so a timelapse of them is the most
-        # interesting one. The Star Trail tab still opens on Cleaned.
+        # folder; without it the only choice is Cleaned. Bruce's call: a timelapse
+        # of the originals, with all the airplanes still running around, is much
+        # more fun to watch than the cleaned one. The Star Trail tab opens on Cleaned.
+        # The menu words spell out which is which ("Original uncleaned frames",
+        # "Cleaned frames", Bruce 2026-12-13); the code only ever reads the hidden
+        # tags "original" / "cleaned", so the words can change freely.
         self._source_cb = QComboBox()
-        self._source_cb.addItem("Cleaned", "cleaned")
+        self._source_cb.addItem("Cleaned frames", "cleaned")
         if original_folder and os.path.isdir(original_folder):
-            self._source_cb.addItem("Original", "original")
+            self._source_cb.addItem("Original uncleaned frames", "original")
             self._source_cb.setCurrentIndex(self._source_cb.findData("original"))
         # Until a cleaning run has written frames there is nothing to pick under
         # "Cleaned", so it stays in the list but grayed out (Original is then the
@@ -8738,6 +8741,9 @@ class TimelapsePanel(QWidget):
 
         self._estimate_lbl = QLabel("")
         self._estimate_lbl.setStyleSheet(f"color: {MUTED_TEXT};")
+        # Wraps onto a second line in a narrow window instead of running off the
+        # right edge ("free 1127.1 GB" was cut to "GE", 2026-12-13).
+        self._estimate_lbl.setWordWrap(True)
         lay.addWidget(self._estimate_lbl)
         self._bar = QProgressBar()
         self._bar.setRange(0, 100)
@@ -9627,16 +9633,16 @@ class StarTrailPanel(QWidget):
 
         # Source: cleaned frames (default) or the original, uncleaned frames --
         # the same choice the Timelapse tab offers, only shown when the original
-        # folder is actually on disk. Remembered across sessions; no saved
-        # choice = Cleaned.
+        # folder is actually on disk, with the same menu words ("Cleaned frames",
+        # "Original uncleaned frames"; the code reads the hidden tags, not the words).
         self._src_cb = QComboBox()
-        self._src_cb.addItem("Cleaned", "cleaned")
+        self._src_cb.addItem("Cleaned frames", "cleaned")
         # True once a cleaning run has written frames to the output folder. Until
         # then "Cleaned" is grayed out and the tab opens on Original, and a build
         # must not try to match its shot list to cleaned frames that don't exist.
         self._has_cleaned = folder_has_image_frames(cleaned_folder)
         if self._original:
-            self._src_cb.addItem("Original", "original")
+            self._src_cb.addItem("Original uncleaned frames", "original")
         # Source is NOT remembered between sessions: this tab opens on Cleaned
         # every time (Original when there are no cleaned frames yet), matching the
         # Timelapse tab, which no longer remembers its own choices either (see
@@ -9704,7 +9710,11 @@ class StarTrailPanel(QWidget):
             "next to the result has the untouched ground, for replacing it.")
         self._mode_group.addButton(self._mode_taper)
         self._mode_normal.setChecked(True)
-        _rb = QHBoxLayout(); _rb.setContentsMargins(0, 0, 0, 0); _rb.setSpacing(18)
+        # Gap 12 (was 18): the three choices fit a narrower window. Each choice keeps
+        # its full words; the window's narrowest size grows to fit them rather than
+        # cut "Normal (Lighten)" to "Normal (Ligh" (Bruce, 2026-12-13; see
+        # CreatorWindow.showEvent).
+        _rb = QHBoxLayout(); _rb.setContentsMargins(0, 0, 0, 0); _rb.setSpacing(12)
         _rb.addWidget(self._mode_normal)
         _rb.addWidget(self._mode_comet)
         _rb.addWidget(self._mode_taper)
@@ -10849,7 +10859,8 @@ class CreatorWindow(QDialog):
             QTimer.singleShot(250, self._fit_height)
 
     def _fit_height(self):
-        """Make the window at least as tall as its tallest tab needs.
+        """Make the window at least as wide as its widest tab needs and at least as
+        tall as its tallest tab needs.
 
         A window's own minimum comes from its layout's MINIMUM size, and a label
         that wraps text can always claim to be able to squash into fewer lines than
@@ -10859,6 +10870,15 @@ class CreatorWindow(QDialog):
         (2026-09-30). This asks each tab what height it really needs at this width
         and holds the window to the largest, never taller than 90% of the screen."""
         try:
+            # Width first: the window's own 520 minimum (set in __init__) overrides
+            # what its contents need, so a row that cannot shrink (the Star Trail
+            # style choices) was cut off instead. Hold the window to whichever is
+            # wider: 520, or the narrowest the tabs can really go (2026-12-13).
+            need_w = max(520, self._tabs.minimumSizeHint().width())
+            if self.minimumWidth() != need_w:
+                self.setMinimumWidth(need_w)
+            if self.width() < need_w:
+                self.resize(need_w, self.height())
             w = self._tabs.currentWidget().width()
             need = 0
             for panel in (self._summary_panel, self._star_panel, self._tl_panel):
