@@ -333,13 +333,14 @@ GAP_MIN_FRAMES = 4          # fewer frames than this has no "typical" gap
 GAP_MAX_REPORTED = 3        # the biggest few are shown, never a wall of them
 
 
-def find_time_gaps(frames, times):
+def find_time_gaps(frames, times, limit=GAP_MAX_REPORTED):
     """Unusually long pauses between neighbouring frames, for a warning at load.
 
     `frames` is the run's ordered list and `times` a dict path -> datetime or
     None (the shutter time). Returns a list of (position, seconds, typical),
     `position` being the 0-based index of the frame BEFORE the pause. At most
-    GAP_MAX_REPORTED, the longest ones, listed in shooting order.
+    `limit`, the longest ones, listed in shooting order; limit=None returns them
+    all (Step 4 does that, so it can drop the skipped ones before it cuts the list).
 
     Silent (returns []) when it cannot judge: any frame without a shutter time,
     too few frames, or no positive gaps to take a typical value from. It only
@@ -356,9 +357,9 @@ def find_time_gaps(frames, times):
         return []
     mid = len(positive) // 2
     typical = positive[mid] if len(positive) % 2 else (positive[mid - 1] + positive[mid]) / 2.0
-    limit = max(GAP_FLOOR_SECONDS, GAP_FACTOR * typical)
-    big = [(i, d, typical) for i, d in enumerate(diffs) if d > limit]
-    big = sorted(big, key=lambda g: -g[1])[:GAP_MAX_REPORTED]
+    threshold = max(GAP_FLOOR_SECONDS, GAP_FACTOR * typical)
+    big = [(i, d, typical) for i, d in enumerate(diffs) if d > threshold]
+    big = sorted(big, key=lambda g: -g[1])[:limit]
     return sorted(big, key=lambda g: g[0])
 
 
@@ -376,13 +377,17 @@ def format_duration(seconds):
 
 
 def gap_notice(frames, gaps):
-    """One line of plain English per unusual gap, naming the frames either side."""
+    """One line of plain English per unusual gap: where it is in the folder (frame
+    numbers counted from the first frame, so a "Skip first" never renumbers them),
+    the file names either side, the usual gap, and what it does to the picture."""
     lines = []
     for pos, secs, typical in gaps:
         a = os.path.splitext(os.path.basename(str(frames[pos])))[0]
         b = os.path.splitext(os.path.basename(str(frames[pos + 1])))[0]
-        lines.append(f"{format_duration(secs)} pause between {a} and {b} "
-                     f"(typical gap {format_duration(typical)}): trails will break there.")
+        lines.append(f"{format_duration(secs)} pause between frames {pos + 1:,} and "
+                     f"{pos + 2:,} of {len(frames):,} ({a} and {b}), usual is "
+                     f"{format_duration(typical)}. Each star trail will have a small "
+                     f"gap there.")
     return lines
 
 
@@ -439,7 +444,7 @@ def ordered_frame_list_and_gaps(folder, prefer_raw=True):
         from modules.io_safe import capture_time
         times = {f: capture_time(f) for f in frames}
         frames = order_by_capture_time(frames, times)
-        gaps = find_time_gaps(frames, times)
+        gaps = find_time_gaps(frames, times, limit=None)
     except Exception:
         pass            # keep filename order, same as the run does
     return frames, gaps

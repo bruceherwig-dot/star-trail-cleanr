@@ -36,6 +36,8 @@ def test_a_long_pause_is_found():
     assert pos == 29 and secs == 860 and typical == 20
     note = gap_notice(frames, gaps)[0]
     assert "14m 20s" in note and "IMG_0029" in note and "IMG_0030" in note
+    assert f"between frames 30 and 31 of {len(frames)}" in note
+    assert "Each star trail will have a small gap there." in note
 
 
 def test_small_jitter_never_triggers():
@@ -103,3 +105,48 @@ def test_gui_uses_the_gap_aware_loader():
     src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
     assert "ordered_frame_list_and_gaps(folder)" in src
     assert "gap_notice(frames, gaps)" in src
+
+
+def test_all_gaps_come_back_when_no_limit_is_asked():
+    offs = [i * 20 + 300 * (i // 5) for i in range(40)]
+    frames, times = _seq(offs)
+    assert len(find_time_gaps(frames, times)) == GAP_MAX_REPORTED
+    assert len(find_time_gaps(frames, times, limit=None)) == 7
+
+
+def test_a_folder_already_left_cannot_wipe_the_new_folders_warnings():
+    """2026-12-13: a big first folder finished loading after the second one and
+    overwrote its warnings. The loader checks it is still wanted before storing."""
+    src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
+    body = src[src.index("def _load():\n            \"\"\"Background thread: list the folder"):]
+    check = body.index("if token != self._step4_token:")
+    assert check < body.index("self._step4_gaps = (token, gaps, odd)")
+
+
+def test_skipping_past_a_pause_removes_its_warning():
+    """2026-12-13: the warning stayed up after "Skip first" had already left the
+    pause out. Uses the window's own method on stand-in widgets."""
+    import star_trail_cleanr as S
+    frames, times = _seq([0, 49, 65, 123, 139, 155, 171])
+    shown = {"text": "", "visible": False}
+
+    class Note:
+        def text(self): return shown["text"]
+        def isHidden(self): return not shown["visible"]
+        def setText(self, t): shown["text"] = t
+        def setVisible(self, v): shown["visible"] = v
+
+    class Win:
+        _step4_token = 1
+        _step4_ordered = frames
+        _step4_gaps = (1, find_time_gaps(frames, times, limit=None), [])
+        _step4_gap_note = Note()
+        def _refit_setup_height(self): pass
+
+    w = Win()
+    S.MainWindow._update_step4_notes(w, frames)
+    assert shown["visible"] and shown["text"].count("pause between") == 2
+    S.MainWindow._update_step4_notes(w, frames[1:])
+    assert shown["text"].count("pause between") == 1
+    S.MainWindow._update_step4_notes(w, frames[3:])
+    assert shown["text"] == "" and not shown["visible"]

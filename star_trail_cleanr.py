@@ -5980,7 +5980,9 @@ class MainWindow(QMainWindow):
 
         def _load():
             """Background thread: list the folder's frames, gaps and oddly named files, then
-            hand them to the main window (dropped if a newer folder was picked meanwhile)."""
+            hand them to the main window. If a newer folder was picked meanwhile, keep
+            nothing: a big first folder can finish AFTER the second one, and writing its
+            gaps then would wipe the new folder's warnings (2026-12-13)."""
             try:
                 from modules.frame_list import ordered_frame_list_and_gaps
                 frames, gaps = ordered_frame_list_and_gaps(folder)
@@ -5991,6 +5993,8 @@ class MainWindow(QMainWindow):
                 odd = odd_file_names(frames)
             except Exception:
                 odd = []
+            if token != self._step4_token:
+                return                  # the user has moved on to another folder
             self._step4_gaps = (token, gaps, odd)
             try:
                 self.step4_frames_ready.emit(folder, frames, token)
@@ -6010,19 +6014,6 @@ class MainWindow(QMainWindow):
         self._step4_prev = (0, 0)
         self._apply_step4_limit_to_bar()    # the saved number decides the first window
         self._update_step4_readout()
-        gap_token, gaps, odd = self._step4_gaps
-        notes = []
-        if gap_token == token:
-            from modules.frame_list import gap_notice, odd_name_notice
-            if gaps:
-                notes += gap_notice(frames, gaps)
-            if odd:
-                notes.append(odd_name_notice(odd))
-        if notes:
-            self._step4_gap_note.setText("<br>".join(notes))
-            self._step4_gap_note.setVisible(True)
-        else:
-            self._step4_gap_note.setVisible(False)
         self._refit_setup_height()          # the row and file line just appeared
 
     def _step4_selection(self):
@@ -6035,10 +6026,34 @@ class MainWindow(QMainWindow):
                              self._step4_range.end(),
                              self._frame_limit.currentText().strip())
 
+    def _update_step4_notes(self, sel):
+        """The orange warnings under the Step 4 line. A camera pause is listed only
+        while the frames on BOTH sides of it are going to be cleaned, so skipping
+        past it (or cleaning fewer frames) makes the warning go away. Only the few
+        longest of those are shown. Oddly named files are always listed."""
+        from modules.frame_list import gap_notice, odd_name_notice, GAP_MAX_REPORTED
+        token, gaps, odd = self._step4_gaps
+        notes = []
+        if token == self._step4_token and sel:
+            frames = self._step4_ordered
+            used = set(sel)
+            gaps = [g for g in gaps if frames[g[0]] in used and frames[g[0] + 1] in used]
+            gaps = sorted(sorted(gaps, key=lambda g: -g[1])[:GAP_MAX_REPORTED])
+            notes += gap_notice(frames, gaps)
+            if odd:
+                notes.append(odd_name_notice(odd))
+        text = "<br>".join(notes)
+        if (text, not text) == (self._step4_gap_note.text(), self._step4_gap_note.isHidden()):
+            return                          # unchanged: don't re-measure on every drag
+        self._step4_gap_note.setText(text)
+        self._step4_gap_note.setVisible(bool(text))
+        self._refit_setup_height()
+
     def _update_step4_readout(self):
         """The line under the bar: how many frames will be processed and the first
         and last file, so a stray frame at either end is visible before the run."""
         sel = self._step4_selection()
+        self._update_step4_notes(sel)       # the warnings follow the bar and number
         if not sel:
             self._step4_names.setText("")
             return
