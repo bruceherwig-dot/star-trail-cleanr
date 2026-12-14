@@ -376,19 +376,66 @@ def format_duration(seconds):
     return f"{h}h {m}m" if m else f"{h}h"
 
 
-def gap_notice(frames, gaps):
-    """One line of plain English per unusual gap: where it is in the folder (frame
-    numbers counted from the first frame, so a "Skip first" never renumbers them),
-    the file names either side, the usual gap, and what it does to the picture."""
-    lines = []
-    for pos, secs, typical in gaps:
-        a = os.path.splitext(os.path.basename(str(frames[pos])))[0]
-        b = os.path.splitext(os.path.basename(str(frames[pos + 1])))[0]
-        lines.append(f"{format_duration(secs)} pause between frames {pos + 1:,} and "
-                     f"{pos + 2:,} of {len(frames):,} ({a} and {b}), usual is "
-                     f"{format_duration(typical)}. Each star trail will have a small "
-                     f"gap there.")
-    return lines
+GAP_EDGE_FRAMES = 10        # a pause this close to either end can be skipped past
+
+
+def _frames_words(first, last):
+    """'frame 4' or 'frames 1 to 3' (1-based frame numbers)."""
+    return f"frame {first:,}" if first == last else f"frames {first:,} to {last:,}"
+
+
+def pause_advice(gaps, sel_first, sel_last, edge=GAP_EDGE_FRAMES, min_keep=3):
+    """Turn the camera pauses inside the frames to be cleaned into ONE plain
+    message for Step 4, and, when a pause sits near either end, the frames to skip
+    to get rid of it (Bruce, 2026-12-14: the old one-line-per-pause wording told
+    people where a pause was but never what to do about it).
+
+    `gaps` are (position, seconds, typical) from find_time_gaps, `position` being
+    the index of the frame BEFORE the pause in the folder's full ordered list.
+    `sel_first` and `sel_last` are the indexes of the first and last frame the run
+    will clean. Only pauses with both neighbours inside that range should be passed.
+
+    A pause within `edge` frames of the start is fixed by skipping every frame up to
+    it; one within `edge` frames of the end by skipping every frame after it. No skip
+    is offered if it would leave fewer than `min_keep` frames.
+
+    Returns None when there is nothing to say, otherwise a dict:
+      text       the message (plain words, frame numbers counted from 1)
+      question   "Skip frames 1 to 3?" or "" when skipping cannot help
+      new_first  index of the first frame to clean after the skip
+      new_last   index of the last frame to clean after the skip
+    """
+    if not gaps:
+        return None
+    start = [g for g in gaps if g[0] + 1 - sel_first <= edge]
+    end = [g for g in gaps if sel_last - g[0] <= edge and g not in start]
+    new_first = max(g[0] + 1 for g in start) if start else sel_first
+    new_last = min(g[0] for g in end) if end else sel_last
+    if new_last - new_first + 1 < min_keep:        # skipping would leave too little
+        start, end, new_first, new_last = [], [], sel_first, sel_last
+    middle = [g for g in gaps if g not in start and g not in end]
+    usual = format_duration(gaps[0][2])
+    lines, question = [], ""
+    if start or end:
+        where = ("near the start and the end" if start and end
+                 else "near the start" if start else "near the end")
+        lines.append(f"Your camera paused longer than usual {where}. That leaves a "
+                     f"small break in every star trail.")
+        ranges = []
+        if start:
+            ranges.append(_frames_words(sel_first + 1, new_first))
+        if end:
+            ranges.append(_frames_words(new_last + 2, sel_last + 1))
+        question = "Skip " + " and ".join(ranges).replace(" and frames ", " and ") + "?"
+    if middle:
+        spots = [f"{format_duration(s)} after frame {p + 1:,}" for p, s, _t in middle]
+        spots = spots[0] if len(spots) == 1 else ", ".join(spots[:-1]) + " and " + spots[-1]
+        also = "also " if lines else ""
+        breaks = "a small break" if len(middle) == 1 else "small breaks"
+        lines.append(f"Your camera {also}paused for {spots} (usual is {usual}), so "
+                     f"each star trail will have {breaks} there.")
+    return {"text": " ".join(lines), "question": question,
+            "new_first": new_first, "new_last": new_last}
 
 
 # A file name that looks like an accident: a double extension (IMG_6616.jpg.jpg) or a

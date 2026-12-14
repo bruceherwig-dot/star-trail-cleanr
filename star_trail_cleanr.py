@@ -5235,15 +5235,53 @@ class MainWindow(QMainWindow):
         self._step4_names.setWordWrap(True)
         self._step4_names.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(self._step4_names)
-        # A pause in the shoot shows here the moment the folder loads, before Run.
+        # A pause in the shoot shows here the moment the folder loads, before Run:
+        # one plain message, and when the pause is near either end a question with
+        # Yes (move the bar past it) and No (keep the frames, hide the message for
+        # this folder). A pause in the middle cannot be skipped, so it gets only OK.
+        # See _update_step4_notes and modules/frame_list.pause_advice (2026-12-14).
+        self._step4_pause_box = QWidget()
+        _pb = QVBoxLayout(self._step4_pause_box)
+        _pb.setContentsMargins(0, 0, 0, 0)
+        _pb.setSpacing(6)
         self._step4_gap_note = QLabel("")
         self._step4_gap_note.setStyleSheet(
             f"font-size: 14px; color: {BRAND_NOTICE_ORANGE};")
         self._step4_gap_note.setWordWrap(True)
         self._step4_gap_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self._step4_gap_note.setVisible(False)
+        _pb.addWidget(self._step4_gap_note)
+        _pbr = QHBoxLayout()
+        _pbr.setContentsMargins(0, 0, 0, 0)
+        _pbr.setSpacing(10)
+        self._step4_pause_q = QLabel("")
+        self._step4_pause_q.setStyleSheet(
+            f"font-size: 14px; font-weight: bold; color: {BRAND_NOTICE_ORANGE};")
+        _pbr.addWidget(self._step4_pause_q)
+        self._step4_pause_yes = QPushButton("Yes, skip them")
+        self._step4_pause_no = QPushButton("No, keep them")
+        self._step4_pause_ok = QPushButton("OK")
+        for _b in (self._step4_pause_yes, self._step4_pause_no, self._step4_pause_ok):
+            _b.setStyleSheet(_outline_btn_css(14))
+            _b.setFixedHeight(28)
+            _b.setCursor(Qt.PointingHandCursor)
+            _pbr.addWidget(_b)
+        _pbr.addStretch(1)
+        _pb.addLayout(_pbr)
+        self._step4_pause_yes.clicked.connect(self._on_step4_pause_skip)
+        self._step4_pause_no.clicked.connect(self._on_step4_pause_dismiss)
+        self._step4_pause_ok.clicked.connect(self._on_step4_pause_dismiss)
+        self._step4_pause_box.setVisible(False)
+        self._step4_pause_advice = None   # the last pause_advice shown (Yes uses its frames)
+        layout.addWidget(self._step4_pause_box)
+        # Oddly named files (IMG_6616.jpg.jpg, "copy"): a separate line, no buttons.
+        self._step4_odd_note = QLabel("")
+        self._step4_odd_note.setStyleSheet(
+            f"font-size: 14px; color: {BRAND_NOTICE_ORANGE};")
+        self._step4_odd_note.setWordWrap(True)
+        self._step4_odd_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self._step4_odd_note.setVisible(False)
+        layout.addWidget(self._step4_odd_note)
         self._step4_gaps = (0, [], [])    # (load token, long pauses, unusual file names) from the background load
-        layout.addWidget(self._step4_gap_note)
         self._frame_limit.currentTextChanged.connect(
             lambda _t: self._on_step4_limit_changed())
         self.step4_frames_ready.connect(self._on_step4_frames_ready)
@@ -5973,7 +6011,10 @@ class MainWindow(QMainWindow):
         self._step4_folder = folder
         self._step4_row.set_total(1)    # back to 0/0 and hidden until loaded
         self._step4_names.setText("")
-        self._step4_gap_note.setVisible(False)
+        self._step4_pause_box.setVisible(False)
+        self._step4_odd_note.setVisible(False)
+        self._step4_pause_advice = None
+        self._step4_notes_state = None    # the next folder's notes always redraw
         self._refit_setup_height()
         if not folder or not os.path.isdir(folder):
             return
@@ -6027,27 +6068,96 @@ class MainWindow(QMainWindow):
                              self._frame_limit.currentText().strip())
 
     def _update_step4_notes(self, sel):
-        """The orange warnings under the Step 4 line. A camera pause is listed only
+        """The orange warnings under the Step 4 line. A camera pause counts only
         while the frames on BOTH sides of it are going to be cleaned, so skipping
-        past it (or cleaning fewer frames) makes the warning go away. Only the few
-        longest of those are shown. Oddly named files are always listed."""
-        from modules.frame_list import gap_notice, odd_name_notice, GAP_MAX_REPORTED
+        past it (or cleaning fewer frames) makes the warning go away. All of them
+        become one plain message (pause_advice); a pause near either end comes with
+        "Skip frames 1 to 3?" and Yes / No, one in the middle with only OK. Hidden
+        for good on a folder where the person answered No or OK. Oddly named files
+        are always listed, on their own line."""
+        from modules.frame_list import pause_advice, odd_name_notice, GAP_MAX_REPORTED
         token, gaps, odd = self._step4_gaps
-        notes = []
+        advice, odd_text = None, ""
         if token == self._step4_token and sel:
             frames = self._step4_ordered
+            pos = {f: i for i, f in enumerate(frames)}
             used = set(sel)
             gaps = [g for g in gaps if frames[g[0]] in used and frames[g[0] + 1] in used]
             gaps = sorted(sorted(gaps, key=lambda g: -g[1])[:GAP_MAX_REPORTED])
-            notes += gap_notice(frames, gaps)
-            if odd:
-                notes.append(odd_name_notice(odd))
-        text = "<br>".join(notes)
-        if (text, not text) == (self._step4_gap_note.text(), self._step4_gap_note.isHidden()):
+            if gaps and not self._step4_pause_dismissed():
+                advice = pause_advice(gaps, pos[sel[0]], pos[sel[-1]])
+            odd_text = odd_name_notice(odd) if odd else ""
+        self._step4_pause_advice = advice
+        text = advice["text"] if advice else ""
+        question = advice["question"] if advice else ""
+        state = (text, question, odd_text)
+        if state == getattr(self, "_step4_notes_state", None):
             return                          # unchanged: don't re-measure on every drag
+        self._step4_notes_state = state
         self._step4_gap_note.setText(text)
-        self._step4_gap_note.setVisible(bool(text))
+        self._step4_pause_q.setText(question)
+        self._step4_pause_q.setVisible(bool(question))
+        self._step4_pause_yes.setVisible(bool(question))
+        self._step4_pause_no.setVisible(bool(question))
+        self._step4_pause_ok.setVisible(bool(text) and not question)
+        self._step4_pause_box.setVisible(bool(text))
+        self._step4_odd_note.setText(odd_text)
+        self._step4_odd_note.setVisible(bool(odd_text))
         self._refit_setup_height()
+
+    _PAUSE_DISMISSED_KEY = "step4_pause_dismissed_folders"
+
+    def _step4_pause_dismissed(self):
+        """True when the person already answered No or OK to the pause message on
+        this folder (remembered between sessions, last 200 folders)."""
+        try:
+            done = json.loads(SETTINGS.value(self._PAUSE_DISMISSED_KEY, "[]", type=str) or "[]")
+        except (ValueError, TypeError):
+            done = []
+        return os.path.realpath(self._step4_folder or "") in done
+
+    def _on_step4_pause_dismiss(self):
+        """No, keep them / OK: hide the pause message for this folder, now and next
+        time; the frames stay as they are."""
+        try:
+            done = json.loads(SETTINGS.value(self._PAUSE_DISMISSED_KEY, "[]", type=str) or "[]")
+        except (ValueError, TypeError):
+            done = []
+        here = os.path.realpath(self._step4_folder or "")
+        if here and here not in done:
+            done = (done + [here])[-200:]
+            SETTINGS.setValue(self._PAUSE_DISMISSED_KEY, json.dumps(done))
+        self._update_step4_readout()
+
+    def _on_step4_pause_skip(self):
+        """Yes, skip them: move the Frame Range bar so the run starts after the
+        pause near the start and/or ends before the one near the end. On All Frames
+        the grips simply move in. With a number picked, the window slides past a
+        start pause keeping the same count, and an end skip lowers the count."""
+        adv = self._step4_pause_advice
+        total = len(self._step4_ordered)
+        if not adv or total < 4:
+            return
+        first, last = adv["new_first"], adv["new_last"]
+        bar = self._step4_range
+        text = self._frame_limit.currentText().strip()
+        sel = self._step4_selection() or []
+        cut_end = bool(sel) and last < self._step4_ordered.index(sel[-1])
+        self._step4_busy = True
+        try:
+            if text.isdigit():
+                n = (last - first + 1) if cut_end else min(int(text), total - first)
+                n = max(3, n)
+                self._frame_limit.setCurrentText(str(n))
+                bar.set_slide(True)
+                bar.set_range(first, total - first - n)
+            else:
+                bar.set_slide(False)
+                bar.set_range(first, total - 1 - last)
+        finally:
+            self._step4_busy = False
+        self._step4_prev = (bar.start(), bar.end())
+        self._update_step4_readout()
 
     def _update_step4_readout(self):
         """The line under the bar: how many frames will be processed and the first
