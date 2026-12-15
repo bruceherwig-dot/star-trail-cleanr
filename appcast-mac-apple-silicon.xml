@@ -6,6 +6,15 @@
         <description>Auto-update feed for Star Trail CleanR on Mac (Apple Silicon).</description>
         <language>en</language>
         <item>
+            <title>Version 3.18-beta</title>
+            <pubDate>Tue, 15 Dec 2026 15:03:04 +0000</pubDate>
+            <sparkle:version>3.18</sparkle:version>
+            <sparkle:shortVersionString>3.18-beta</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>10.13</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/bruceherwig-dot/star-trail-cleanr/releases/download/v3.18-beta/StarTrailCleanR-Mac-AppleSilicon.dmg" length="756213125" type="application/octet-stream" sparkle:edSignature="IwZI5652/NvYeTnRFZhEO5raoCmTllOCmPPzOcrzJXCcKm5ohM5Czm5yb9EUWnQs1evetTQU92p3PNrt+eYGCA=="/>
+        </item>
+        <item>
             <title>Version 3.17-beta</title>
             <pubDate>Sun, 06 Dec 2026 19:32:11 +0000</pubDate>
             <sparkle:version>3.17</sparkle:version>
