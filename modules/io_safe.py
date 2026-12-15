@@ -445,6 +445,21 @@ _SF_DATALESS = 0x40000000
 _WIN_CLOUD_ATTRS = 0x1000 | 0x40000 | 0x400000
 
 
+def same_folder(a: Union[str, Path], b: Union[str, Path]) -> bool:
+    """True when the two paths are the same folder on disk, however they are spelled:
+    different capital letters on a Mac or Windows drive, a shortcut (symlink), or a
+    "../" detour. Used to keep the output folder from ever being the photo folder,
+    where cleaned frames (saved under the originals' names) would overwrite them."""
+    import os
+    if not str(a) or not str(b):
+        return False
+    try:
+        return os.path.samefile(str(a), str(b))
+    except OSError:                       # one of them does not exist yet
+        return (os.path.normcase(os.path.realpath(str(a)))
+                == os.path.normcase(os.path.realpath(str(b))))
+
+
 def is_cloud_placeholder(path: Union[str, Path], _stat=None) -> bool:
     """True when `path` is a cloud placeholder: listed, but its bytes are not here.
 

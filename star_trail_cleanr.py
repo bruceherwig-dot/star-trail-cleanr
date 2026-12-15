@@ -919,10 +919,10 @@ def _get_dev_model_choices():
     Each entry is (label, best.pt path); an entry is omitted if its file is missing."""
     mapping = [
         ("v3", "trail_detector_v12s_tiled"),   # Trail DetectoR v3 (prior shipped)
-        ("v4", "trail_detector_v13s_tiled"),   # Trail DetectoR v4 (currently shipped)
+        ("v4", "trail_detector_v13s_tiled"),   # Trail DetectoR v4 (shipped before v5)
         ("v5", "trail_detector_v5"),           # Trail DetectoR v5 (new fine-tune)
         ("v6", "trail_detector_v6_scratch"),   # Trail DetectoR v6 (from-scratch candidate, testing)
-        ("v7 A", "trail_detector_v7a_scratch"),  # Trail DetectoR v7 A (from-scratch, corrected labels, testing)
+        ("v7 A", "trail_detector_v7a_scratch"),  # Trail DetectoR v7 A: SHIPPED since v3.0-beta (assets/best.pt is it, stripped)
     ]
     choices = []
     for label, folder in mapping:
@@ -6676,6 +6676,21 @@ class MainWindow(QMainWindow):
         output = self._output_input.text().strip()
         if not output:
             self._error_label.setText("Please select an output folder (Step 2).")
+            return None
+        # Never clean into the photo folder: cleaned frames keep their originals'
+        # names, so they would write over the originals. Checked before anything is
+        # created or written; the engine refuses it a second time (2026-12-14).
+        from modules.io_safe import same_folder
+        if same_folder(output, folder):
+            from PySide6.QtWidgets import QMessageBox as _QMB
+            _QMB.warning(
+                self,
+                "Pick a different output folder",
+                "The output folder is the same folder as your photos, so cleaning "
+                "there would write over your originals.\n\n"
+                'Pick a different folder in Step 2, such as a "cleaned" folder '
+                "inside your photo folder."
+            )
             return None
 
         # Pre-flight write check: try to create the output folder + write a small

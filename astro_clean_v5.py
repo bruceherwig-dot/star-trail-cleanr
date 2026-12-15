@@ -1010,6 +1010,26 @@ def main():
     input_dir = Path(args.input_dir)
     output_dir = Path(args.output_dir)
 
+    # ── Never write into the photo folder ────────────────────────────────────
+    # Cleaned frames are saved under their originals' names, so an output folder
+    # that is also a source folder would overwrite the originals. Checked against
+    # the input folder AND the folder of every listed frame, before anything at all
+    # is written. The app refuses this too; this is the second lock (2026-12-14).
+    from modules.io_safe import same_folder
+    _source_dirs = {str(input_dir)}
+    if args.frame_manifest:
+        from modules.frame_list import read_manifest
+        _source_dirs |= {os.path.dirname(os.path.abspath(str(f)))
+                         for f in read_manifest(args.frame_manifest)}
+    if any(same_folder(output_dir, d) for d in _source_dirs):
+        print(
+            f"\nERROR: The output folder is the same folder as your photos:\n  {output_dir}\n\n"
+            "Saving there would write over your original photos. Pick a different "
+            'output folder, such as a "cleaned" folder inside your photo folder.',
+            flush=True,
+        )
+        sys.exit(2)
+
     # ── Can we actually write where we were told to? Ask now, not in 20 minutes ──
     # Every later step assumes the output folder exists and accepts files: the run
     # log folder below, cleaned_dir, masks_dir, and every frame written. Each of
