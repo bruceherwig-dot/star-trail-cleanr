@@ -117,7 +117,8 @@ the code.
 Every file opens with a plain explanation of its job; read that before the code.
 
 Detection: `detect_trails.py`, `detect_pipeline.py`, `trail_grouper.py`,
-`slope_match.py`, `star_streak.py`, plus
+`slope_match.py`, plus
+- `red_light.py`: the shared red navigation-light test.
 - `crossing_splitter.py` and `crossing_peel.py`: cut a blob of two or more
   crossing trails into one shape per trail (the peel is the newer method).
 - `star_size.py`: measures how long and fat the stars are in THIS set, so a short

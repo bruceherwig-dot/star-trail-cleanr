@@ -920,7 +920,7 @@ def main():
          to one target, and bailing on mixed portrait/landscape shapes.
       4. Optional hot-pixel repair on the foreground (only when a mask is given).
       5. Step 1 — detect trails per frame via the SAHI pipeline, then run the
-         second-scrub (1b), static-FP suppressor (1c), and edge rescue (1d).
+         static-FP suppressor (1c) and edge rescue (1d).
       6. Step 2 — Star Bridge repair each detected trail and write each frame.
       7. Print timing + summary and close the logger.
 
@@ -990,11 +990,6 @@ def main():
                              "this depth are converted so each batch is uniform. "
                              "The GUI passes the sequence-wide majority; when "
                              "omitted the worker uses the batch's own majority.")
-    parser.add_argument("--second-scrub", action="store_true",
-                        help="Run detection a second time on each frame rotated 180°, merging any new trails found")
-    parser.add_argument("--streak-filter", action="store_true",
-                        help="Dev: drop detections shorter than this set's measured star-streak "
-                             "length (unless red) -- for long-exposure sets where stars streak")
     parser.add_argument("--run-log-ts", default=None,
                         help="Shared run-log timestamp from the app so every batch of one "
                              "run appends to ONE run_log_<ts>.jsonl instead of one file per "
@@ -2073,17 +2068,6 @@ def main():
         log_phantom_negatives=not getattr(sys, "frozen", False),
     )
 
-    # Dev streaking-star filter: measure this set's star-streak ceiling ONCE (read off the
-    # frames, never a formula), then drop detections shorter than it unless red. Off by default.
-    streak_ceiling = None
-    streak_dropped_total = 0
-    streak_red_kept_total = 0
-    if args.streak_filter:
-        from modules.star_streak import MIN_TRAIL_PX
-        streak_ceiling = MIN_TRAIL_PX
-        print(f"  Streaking-star filter ON: dropping detections shorter than "
-              f"{streak_ceiling:.0f}px unless red", flush=True)
-
     for i, fp in enumerate(frame_files_all):
         is_neighbor = i < core_start or i >= core_end
         dbg = {} if logger is not None else None
@@ -2154,23 +2138,6 @@ def main():
                 frame_corners = kept_corners
             step_timer.add("batch.sky_trim_segments", time.perf_counter() - _tr)
 
-        # Dev streaking-star filter: drop segs shorter than the measured ceiling (unless red),
-        # and clear their pixels from the mask so mask/segs/repair/export stay consistent.
-        if args.streak_filter and streak_ceiling and frame_segs:
-            from modules.star_streak import filter_segs
-            # The dev filter measures whole-frame masks, so draw them for it here.
-            _ks, _kc, _dropped, _nred = filter_segs(
-                [_s.full() for _s in frame_segs], frame_corners, frames_8bit_all[i], streak_ceiling)
-            if _dropped:
-                _keep_u = np.zeros(mask.shape, dtype=bool)
-                for _s in _ks:
-                    _keep_u |= (_s > 0)
-                for _s in _dropped:
-                    mask[(_s > 0) & ~_keep_u] = 0
-                streak_dropped_total += len(_dropped)
-                streak_red_kept_total += _nred
-            frame_segs, frame_corners = [BoxMask.from_full(_s) for _s in _ks], _kc
-
         small_dbg = {} if dbg is not None else None
         if min_area_scaled > 0 and mask.max() > 0:
             _t0 = time.perf_counter()
@@ -2205,51 +2172,6 @@ def main():
                 "small_filter":           small_dbg or {},
             })
         detect_infos.append(dbg)
-
-    if args.second_scrub:
-        # Optional second detection pass on each frame rotated 180 degrees. The
-        # detector's tile grid and learned orientation biases differ once the
-        # image is flipped, so a trail the first pass missed can surface this time.
-        # The image AND the foreground mask are both rotated so they stay aligned;
-        # the resulting mask is rotated back and OR'd (np.maximum) into the
-        # first-pass mask, so the scrub can only ADD trails, never remove them.
-        print("\nStep 1b - second scrub (180-degree rotation)", flush=True)
-        try:
-            for i, fp in enumerate(frame_files_all):
-                rotated = np.rot90(frames_8bit_all[i], 2)
-                _t0 = time.perf_counter()
-                rot_fg = np.rot90(fg_mask, 2) if fg_mask is not None else None
-                state2 = dp.detect_frame(model=model, image=rotated,
-                                         foreground_mask=rot_fg,
-                                         frame_name=fp.stem + "_rot180", cfg=new_cfg)
-                _tacc("second_scrub_s", time.perf_counter() - _t0)
-                mask2 = state2.final_mask
-                if mask2 is None:
-                    continue
-                mask2 = np.rot90(mask2, 2)
-                if sky_mask is not None:
-                    mask2 = apply_sky_mask(mask2, sky_mask)
-                if min_area_scaled > 0 and mask2.max() > 0:
-                    mask2 = filter_small_components(mask2, frames_8bit_all[i], min_area_scaled,
-                                                    star_len=_star_len, star_width=_star_wid)
-                masks_all[i] = np.maximum(masks_all[i], mask2)
-                is_neighbor = i < core_start or i >= core_end
-                if not is_neighbor:
-                    core_num = i - core_start + 1
-                    if masks_all[i].max() > 0:
-                        n_cc, _ = cv2.connectedComponents((masks_all[i] > 0).astype(np.uint8))
-                        trail_count = max(0, n_cc - 1)
-                    else:
-                        trail_count = 0
-                    print(f"  second scrub {core_num}/{n}: {fp.name} - {trail_count} trail{'s' if trail_count != 1 else ''}", flush=True)
-        except Exception as e:
-            print(f"  WARN: second scrub failed ({e}) - continuing with first-pass results only", flush=True)
-
-    if args.streak_filter and streak_ceiling:
-        print(f"  Streaking-star filter: dropped {streak_dropped_total} short detection(s) "
-              f"below {streak_ceiling:.0f}px as star streaks "
-              f"(kept {streak_red_kept_total} red as nav light{'s' if streak_red_kept_total != 1 else ''})",
-              flush=True)
 
     print("\nStep 1c - removing static false positives...", flush=True)
     static_fp_dbg = {} if logger is not None else None
@@ -2667,7 +2589,6 @@ def main():
             ("dp_suppress_fp_s",        "  suppress_fp (pipeline)"),
             ("apply_sky_mask_s",  "apply_sky_mask"),
             ("filter_small_s",    "filter_small_comps"),
-            ("second_scrub_s",    "second_scrub"),
             ("static_fp_s",          "static_fp_suppressor"),
             ("sfp_precompute_s",     "  sfp_precompute"),
             ("sfp_compare_s",        "  sfp_compare"),
@@ -2745,7 +2666,7 @@ def main():
                 print(f"  {'  (' + _plabel + ' unaccounted)':<26} {'':>6}  {_fmt_s(max(0.0, _u[0])):>8}  "
                       f"{_u[1]:>7.0f}%")
         # The whole batch: what "Done in" covers, against the steps inside it.
-        _inside = ("new_pipeline_s", "apply_sky_mask_s", "filter_small_s", "second_scrub_s",
+        _inside = ("new_pipeline_s", "apply_sky_mask_s", "filter_small_s",
                    "static_fp_s", "edge_rescue_s", "repair_s", "write_s")
         _batch_wall = time.time() - t_total
         _batch_kids = sum(_timing.get(k, (0, 0.0))[1] for k in _inside)
@@ -2832,7 +2753,6 @@ def main():
             "min_area_scaled":      min_area_scaled,
             "star_size":            star_size,
             "size_gate":            "star-size rule" if star_size else "fixed area floor",
-            "second_scrub":         args.second_scrub,
             # Per-step timing for the whole batch so the log shows where time went
             # (detection vs repair vs image write vs suppressor vs filters).
             "timing":               {k: {"calls": v[0], "total_s": round(v[1], 2),

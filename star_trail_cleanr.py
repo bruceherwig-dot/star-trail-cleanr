@@ -903,8 +903,8 @@ _DEV_FALLBACK_MODEL = os.path.join(
 # (Was keyed to per-feature ~/.star_trail_cleanr/.dev_* marker files, which also
 # showed in frozen builds; unified onto this single flag 2026-06-19/20.)
 #
-# RULE for every dev-only item (Model picker, Red Trail Map, Streaking-star
-# filter, and anything added later):
+# RULE for every dev-only item (Model picker, Red Trail Map, and anything
+# added later):
 #   1. Gate it on `_DEV_SWITCHER_ENABLED` — never a marker file.
 #   2. If it lives on the Settings page, append it at the BOTTOM of the list, so
 #      the public-facing settings stay on top and dev items collect at the end.
@@ -2011,12 +2011,8 @@ class CleanerWorker(QThread):
                     _model_str = f"Trail DetectoR {_dev_lbl}"
             except Exception:
                 _model_str = "unknown model"
-            _scrub_str = ("Second ScrubbeR on"
-                          if SETTINGS.value("second_scrub_enabled", False, type=bool)
-                          else "Second ScrubbeR off")
             self.status.emit(
                 f"{_model_str}  |  {_device_str}  |  {self.output_format.upper()} output"
-                f"  |  {_scrub_str}"
             )
             # Never lose the graphics card silently: if this machine has one and the
             # run is going to the processor anyway, say so in plain words and name
@@ -2306,16 +2302,12 @@ class CleanerWorker(QThread):
                             "--expected-height", str(dominant[1])])
                 if getattr(self, "_dominant_bitdepth", None):
                     cmd.extend(["--expected-bitdepth", str(self._dominant_bitdepth)])
-                if SETTINGS.value("second_scrub_enabled", False, type=bool):
-                    cmd.append("--second-scrub")
                 # Dev-only: when the Red Trail Map box is on, have the worker save
                 # the lightweight per-frame detection polygons that feed the map.
                 # Gated on the dev flag so a regular user never produces them.
                 if (_DEV_SWITCHER_ENABLED
                         and SETTINGS.value("red_trail_map_enabled", True, type=bool)):
                     cmd.append("--save-detections")
-                if _DEV_SWITCHER_ENABLED and SETTINGS.value("streak_filter_enabled", False, type=bool):
-                    cmd.append("--streak-filter")
 
                 worker_env = os.environ.copy()
                 if (SETTINGS.value("crash_reporting_enabled", False, type=bool)
@@ -3511,10 +3503,9 @@ class MainWindow(QMainWindow):
     # ── Settings tab ─────────────────────────────────────────────────────────
 
     def _build_settings_tab(self):
-        """Build the Settings tab. Four sections, top to bottom: Updates
+        """Build the Settings tab. Three sections, top to bottom: Updates
         (manual check button), GPU Acceleration (status line + the Windows-only
-        NVIDIA GPU-pack install/clear/help controls and progress bar), Second
-        ScrubbeR (a 180-degree second detection pass toggle), and Crash
+        NVIDIA GPU-pack install/clear/help controls and progress bar), and Crash
         Reporting (anonymous Sentry opt-in). Stashes the widgets it later
         toggles on self. Returns the wrapper widget for the tab bar."""
         wrap = QWidget()
@@ -3679,35 +3670,6 @@ class MainWindow(QMainWindow):
 
         layout.addSpacing(SECTION_GAP_PX)
 
-        layout.addWidget(make_section_heading("Second ScrubbeR"))
-        layout.addSpacing(HEADING_BODY_GAP_PX)
-        layout.addWidget(make_body_text(
-            "Runs the trail detector a second time on each frame after rotating it 180°. Catches trails the first pass tends to miss. Detection takes roughly twice as long."))
-        layout.addWidget(make_body_text(
-            "Most helpful with earlier detection models. Less necessary now that the AI trains on rotated trail images at multiple angles."))
-
-        scrub_chk = QCheckBox("Enable Second ScrubbeR")
-        scrub_chk.setStyleSheet(f"QCheckBox {{ font-size: 14px; color: {BROWSER_TEXT}; margin-left: 16px; }}")
-        scrub_chk.setChecked(SETTINGS.value("second_scrub_enabled", False, type=bool))
-        scrub_chk.toggled.connect(lambda v: SETTINGS.setValue("second_scrub_enabled", v))
-        self._scrub_chk = scrub_chk
-
-        scrub_run_hint = QLabel("A run is in progress. Setting locked until it finishes.")
-        scrub_run_hint.setStyleSheet(f"color: {MUTED_TEXT}; font-size: 12px;")
-        scrub_run_hint.setVisible(False)
-        self._scrub_run_hint = scrub_run_hint
-
-        scrub_row = QHBoxLayout()
-        scrub_row.setContentsMargins(16, 0, 0, 0)
-        scrub_row.addWidget(scrub_chk)
-        scrub_row.addSpacing(12)
-        scrub_row.addWidget(scrub_run_hint)
-        scrub_row.addStretch()
-        layout.addSpacing(4)
-        layout.addLayout(scrub_row)
-
-        layout.addSpacing(SECTION_GAP_PX)
-
         layout.addWidget(make_section_heading("Crash reports and usage data"))
         layout.addSpacing(HEADING_BODY_GAP_PX)
         layout.addWidget(make_body_text(
@@ -3793,28 +3755,6 @@ class MainWindow(QMainWindow):
             layout.addSpacing(4)
             layout.addLayout(red_row)
 
-            layout.addSpacing(SECTION_GAP_PX)
-            layout.addWidget(make_section_heading("Streaking-star filter (dev)"))
-            layout.addSpacing(HEADING_BODY_GAP_PX)
-            layout.addWidget(make_body_text(
-                "For long-exposure sets where the stars themselves streak into lines. "
-                "Measures how long the stars run in this set and leaves alone any "
-                "detection shorter than that (so streaking stars aren't erased), unless "
-                "it's a red nav light. Does nothing on sharp-star sets. Dev-only."))
-
-            streak_chk = QCheckBox("Filter streaking stars (dev)")
-            streak_chk.setStyleSheet(f"QCheckBox {{ font-size: 14px; color: {BROWSER_TEXT}; margin-left: 16px; }}")
-            streak_chk.setChecked(SETTINGS.value("streak_filter_enabled", False, type=bool))
-            streak_chk.toggled.connect(lambda v: SETTINGS.setValue("streak_filter_enabled", v))
-            self._streak_chk = streak_chk
-
-            streak_row = QHBoxLayout()
-            streak_row.setContentsMargins(16, 0, 0, 0)
-            streak_row.addWidget(streak_chk)
-            streak_row.addStretch()
-            layout.addSpacing(4)
-            layout.addLayout(streak_row)
-
             # (Trail look controls — thickness + comet mode — moved to the
             # post-run Star Trail window, applied on demand there.)
 
@@ -3834,14 +3774,11 @@ class MainWindow(QMainWindow):
     def _set_updates_run_state(self, running):
         """Enable or disable the Settings controls that must not change mid-run.
         `running` True = a cleaning run is active, so grey out the "Check for
-        Updates" button and the Second ScrubbeR checkbox and show their "locked
-        until it finishes" hints; False restores them."""
+        Updates" button and show its "locked until it finishes" hint; False
+        restores it."""
         if hasattr(self, '_check_updates_btn'):
             self._check_updates_btn.setEnabled(not running)
             self._check_updates_run_hint.setVisible(running)
-        if hasattr(self, '_scrub_chk'):
-            self._scrub_chk.setEnabled(not running)
-            self._scrub_run_hint.setVisible(running)
 
     def _updater_unavailable_fallback(self):
         """The built-in updater engine is not running, most often because

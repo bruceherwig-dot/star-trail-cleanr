@@ -1347,7 +1347,7 @@ def filter_small_components(mask: np.ndarray, img: np.ndarray,
         if not is_red:
             # The same shared red test the star-size rule uses (a clump of clearly warm pixels), so a small red
             # light kept by the detector is not removed here by a stricter colour-ratio test (Silvana 1553-1567).
-            from modules.star_streak import _is_red as _shared_is_red
+            from modules.red_light import _is_red as _shared_is_red
             is_red = _shared_is_red(component_mask.astype(np.uint8), img)
         if not is_red:
             out[component_mask] = 0

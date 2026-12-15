@@ -2,6 +2,16 @@
 
 ---
 
+## v3.18-beta
+This release protects your original photos, shortens the wait at the finish screen when you clean only part of a folder, and makes several screens easier to read.
+
+- **Fixed: cleaned frames could be written over your originals.** Cleaned frames are saved under the same names as your photos, so picking your photo folder as the output folder would have replaced them. The app now refuses that folder before anything is written, and tells you to pick a different one.
+- **Improved: the finish screen arrives much sooner when you clean part of a folder.** The before picture used to be built from every photo in the folder. It now uses only the frames you cleaned.
+- **Changed: warnings about camera pauses are plainer.** A pause near the start or end of your set asks whether to skip those frames, with Yes and No. A pause in the middle gets a short note. The warning follows the frames you have selected.
+- **Improved: clearer screens.** The finish screen shows that your files are saved and puts Open Cleaned Folder at the top. The Frame Range bar says how many frames are skipped and used. Buttons you can click no longer look grayed out. The Star Trail and Timelapse tabs name their sources "Cleaned frames" and "Original uncleaned frames", and nothing is cut off when that window is narrow.
+- **Removed: the Second ScrubbeR setting.** It ran the trail detector a second time on each photo turned upside down, and the current AI no longer needs it. If you had it switched on, cleaning now does the single normal pass.
+- **Smoke tests:** 962 passing.
+
 ## v3.17-beta
 This release makes the Star Trail speck cleanup work on 16-bit photos, makes the app switch between Light and Dark without restarting, and uses less memory on busy batches. It also replaces several silent failures with clear messages. Thank you to the users whose reports showed us these. Cleaned frames are unchanged: in our memory tests, every cleaned photo, mask and outline file came out identical to the version before (480 files).
 

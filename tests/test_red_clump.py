@@ -15,7 +15,7 @@ import numpy as np
 REPO = Path(__file__).parent.parent
 sys.path.insert(0, str(REPO))
 
-from modules.star_streak import _is_red  # noqa: E402
+from modules.red_light import _is_red  # noqa: E402
 from modules.detect_trails import filter_small_components  # noqa: E402
 
 H, W = 300, 400
@@ -82,3 +82,13 @@ def test_the_small_piece_filter_still_removes_a_plain_star():
     dbg = {}
     out = filter_small_components(mask, img, debug_out=dbg, star_len=45.8, star_width=21.0)
     assert dbg["removed"] == 1 and out.sum() == 0, dbg
+
+
+def test_small_red_light_inside_a_bigger_outline_is_red():
+    # The detection outline is mostly dark sky around a thin red core (the real Sean case, R-B 64 core vs R-B 10 outline).
+    h, w = 220, 420
+    frame = np.full((h, w, 3), 20, np.uint8)
+    outline = np.zeros((h, w), np.uint8)
+    cv2.ellipse(outline, (200, 100), (12, 7), 0, 0, 360, 255, -1)       # ~24 x 14 outline
+    frame[98:102, 192:208] = (38, 90, 102)                              # thin warm core
+    assert _is_red(outline, frame)

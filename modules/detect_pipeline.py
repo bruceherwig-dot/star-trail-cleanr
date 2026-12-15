@@ -567,7 +567,7 @@ def _piece_is_red(mask: np.ndarray, img, img_is_rgb: bool) -> bool:
     """True if the detection reads warm/red (an aircraft light). img must be the same size as mask."""
     if img is None or img.shape[:2] != mask.shape[:2]:
         return False
-    from modules.star_streak import _is_red
+    from modules.red_light import _is_red
     return _is_red(mask, img[..., ::-1] if img_is_rgb else img)
 
 
