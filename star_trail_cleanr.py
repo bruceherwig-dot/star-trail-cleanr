@@ -216,7 +216,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QComboBox, QProgressBar,
     QTextEdit, QFileDialog, QStackedWidget, QCheckBox, QFrame,
-    QSpinBox, QTabWidget, QTextBrowser, QScrollArea, QMessageBox, QDialog, QSlider,
+    QSpinBox, QTabWidget, QTextBrowser, QScrollArea, QMessageBox, QDialog, QSlider, QToolTip,
     QGridLayout, QSizePolicy,
 )
 import queue
@@ -578,17 +578,39 @@ def _apply_theme():
         pal.setColor(QPalette.Disabled, QPalette.WindowText, QColor("#6a6f78"))
         pal.setColor(QPalette.Disabled, QPalette.Text,       QColor("#6a6f78"))
     app.setPalette(pal)
+    # Tooltips get their colours stated outright in BOTH modes. In light mode the palette above
+    # is the system's, and on one Mac the tip window came up dark while its text stayed dark:
+    # a thin black bar on hover (Bruce, 2026-12-16, caught on screen as a 177 x 16 px window).
+    # A tip must read whatever the system does.
+    _tip = QPalette(app.palette())
+    if mode == "dark":
+        _tip.setColor(QPalette.ToolTipBase, QColor("#2a2c30"))
+        _tip.setColor(QPalette.ToolTipText, QColor("#f0f0f0"))
+    else:
+        _tip.setColor(QPalette.ToolTipBase, QColor("#fffbe6"))
+        _tip.setColor(QPalette.ToolTipText, QColor("#1a1a1a"))
+    _tip.setColor(QPalette.Base, _tip.color(QPalette.ToolTipBase))
+    _tip.setColor(QPalette.Window, _tip.color(QPalette.ToolTipBase))
+    _tip.setColor(QPalette.Text, _tip.color(QPalette.ToolTipText))
+    _tip.setColor(QPalette.WindowText, _tip.color(QPalette.ToolTipText))
+    QToolTip.setPalette(_tip)
 
     # Window-level stylesheet for QMainWindow / QStackedWidget background.
     # Empty string in light mode lets Qt use the system default.
     win_bg = t["window_bg"]
+    # Tooltip colours stated in the stylesheet as well as the palette above: on one Mac the
+    # palette alone was ignored and the tip came up as a dark bar with unreadable text.
+    _tip_css = ("QToolTip { background-color: %s; color: %s; border: 1px solid %s; padding: 2px; }"
+                % (_tip.color(QPalette.ToolTipBase).name(), _tip.color(QPalette.ToolTipText).name(),
+                   "#6a6f78" if mode == "dark" else "#b0a98a"))
     if win_bg:
         app.setStyleSheet(
             f"QMainWindow {{ background-color: {win_bg}; }}"
             f"QStackedWidget {{ background-color: {win_bg}; }}"
+            + _tip_css
         )
     else:
-        app.setStyleSheet("")
+        app.setStyleSheet(_tip_css)
 
 
 _THEME_TEXT_ROLES = ("muted_text", "hint_text", "card_text", "browser_text", "success_text")
@@ -1144,6 +1166,33 @@ def workspace_path(output_folder, filename, create=True):
     to write to can no longer crash a screen that never needed to write
     (Sentry PYTHON-1B, 2026-12-04)."""
     return os.path.join(output_workspace(output_folder, create=create), filename)
+
+
+_CLEAN_NOTE = "cleaning_options.json"
+
+
+def write_clean_note(output_folder, gap_fill, remove_specks):
+    """Record in the cleaned folder which of the optional cleaning steps this run used, so the
+    Star Trail tab can grey out an option the cleaned frames already have (hot pixels removed
+    twice, or Gap Fill plus Smooth & Thicken). Best effort: never raises."""
+    try:
+        import json as _j
+        with open(workspace_path(output_folder, _CLEAN_NOTE), "w", encoding="utf-8") as f:
+            _j.dump({"gap_fill": bool(gap_fill), "remove_specks": bool(remove_specks)}, f)
+    except Exception:
+        pass
+
+
+def read_clean_note(output_folder):
+    """The {"gap_fill": bool, "remove_specks": bool} a clean left in `output_folder`, or an
+    all-False answer when there is none (older cleans) or it cannot be read."""
+    try:
+        import json as _j
+        with open(workspace_path(output_folder, _CLEAN_NOTE, create=False), encoding="utf-8") as f:
+            d = _j.load(f)
+        return {"gap_fill": bool(d.get("gap_fill")), "remove_specks": bool(d.get("remove_specks"))}
+    except Exception:
+        return {"gap_fill": False, "remove_specks": False}
 
 
 def _gray_out_combo_item(combo, data, tooltip=""):
@@ -2125,6 +2174,10 @@ class CleanerWorker(QThread):
             # spread across the run, every later batch reads it. Cleared first so a different
             # set of photos in the same output folder can never inherit an old one.
             speck_map_file = workspace_path(output_folder, "speck_map.png")
+            try:     # a stale note from an earlier clean must never describe this one
+                os.remove(workspace_path(output_folder, _CLEAN_NOTE))
+            except OSError:
+                pass
             if getattr(self, "remove_specks", False):
                 try:
                     if os.path.isfile(speck_map_file):
@@ -2761,6 +2814,9 @@ class CleanerWorker(QThread):
                         }, _tf)
                 except OSError:
                     pass
+
+            write_clean_note(output_folder, getattr(self, "gap_fill", False),
+                             getattr(self, "remove_specks", False))
 
             # The hot-pixel map is KEPT (2026-08-09). Every batch adds what it
             # found to it, so by the end of the run it is the record of where this
@@ -5058,7 +5114,22 @@ class MainWindow(QMainWindow):
         headline_font.setPointSize(24)
         headline_font.setBold(True)
         headline.setFont(headline_font)
-        layout.addWidget(headline)
+        # Clear sits in the headline row, upper right: puts this page back to its empty
+        # starting state (see _clear_main_page).
+        _head_row = QHBoxLayout()
+        _head_row.setContentsMargins(0, 0, 0, 0)
+        _head_row.addWidget(headline)
+        _head_row.addStretch(1)
+        self._clear_btn = QPushButton("Reset")
+        self._clear_btn.setStyleSheet(_outline_btn_css(14))
+        self._clear_btn.setFixedHeight(30)
+        self._clear_btn.setCursor(Qt.PointingHandCursor)
+        self._clear_btn.setToolTip("Reset this page: folders, mask, frame range and output options "
+                                   "go back to their starting values. Your photos and saved masks "
+                                   "are not touched.")
+        self._clear_btn.clicked.connect(self._clear_main_page)
+        _head_row.addWidget(self._clear_btn, 0, Qt.AlignTop)
+        layout.addLayout(_head_row)
 
         subtitle = QLabel(
             "Point to a folder of star trail frames and our AI will do "
@@ -5183,6 +5254,11 @@ class MainWindow(QMainWindow):
         self._mask_status = QLabel("No mask")
         self._mask_status.setStyleSheet(f"color: {HINT_TEXT}; font-size: 12px; margin-left: 8px;")
         mask_row.addWidget(self._mask_status)
+        # The mask button's own message ("Select an input folder first") sits on its row,
+        # right beside the button that was pressed, not down by the Clean button (Bruce 12-16).
+        self._mask_msg = QLabel("")
+        self._mask_msg.setStyleSheet("color: red; font-size: 13px; margin-left: 12px;")
+        mask_row.addWidget(self._mask_msg)
         mask_row.addStretch()
         layout.addLayout(mask_row)
         layout.addSpacing(16)
@@ -5910,6 +5986,28 @@ class MainWindow(QMainWindow):
             self._update_mask_status()
             self._update_frame_count()
 
+    def _clear_main_page(self):
+        """Put the Main page back to its empty starting state: no folders, no mask shown,
+        20 frames (the app's starting value), the full frame range, JPG at quality 95, Gap Fill and Remove hot pixels
+        off. Only the page's controls change: no photo, cleaned folder or saved mask file is
+        touched. Does nothing while a clean is running."""
+        if self.worker and self.worker.isRunning():
+            return
+        self._folder_input.setText("")
+        self._output_input.setText("")
+        SETTINGS.setValue("last_input_dir", "")
+        self._last_input_seen = ""
+        self._frame_limit.setCurrentText("20")      # the app's own starting value: test a small batch
+        self._mask_msg.setText("")
+        self._error_label.setText("")
+        self._format_user_choice = None
+        self._format_combo.setCurrentIndex(0)
+        self._jpeg_quality.setValue(95)
+        self._gapfill_chk.setChecked(False)
+        self._specks_chk.setChecked(False)
+        self._update_mask_status()
+        self._update_frame_count()
+
     def _on_input_edited(self):
         """Fired when the user finishes typing in the input-folder field;
         refresh the live frame count for the typed path."""
@@ -6547,8 +6645,9 @@ class MainWindow(QMainWindow):
         set yet."""
         folder = self._folder_input.text().strip()
         if not folder or not os.path.isdir(folder):
-            self._error_label.setText("Select an input folder first (Step 1).")
+            self._mask_msg.setText("Select an input folder first (Step 1).")
             return
+        self._mask_msg.setText("")
         self._error_label.setText("")
 
         # Find first image
@@ -6557,7 +6656,7 @@ class MainWindow(QMainWindow):
             f for e in glob_patterns() for f in glob.glob(os.path.join(folder, e))
         ))
         if not frames:
-            self._error_label.setText("No frames found in the selected folder.")
+            self._mask_msg.setText("No frames found in the selected folder.")
             return
 
         # Paint on what the run will actually use. The run keeps only the
@@ -8678,6 +8777,24 @@ _CREATOR_PANEL_SPACING = 10
 _PREVIEW_W, _PREVIEW_H = 420, 280
 
 
+def _info_icon(text):
+    """A small blue circled "i". Hovering shows `text`; clicking shows it too, because hover
+    tips do not always appear in this app."""
+    from PySide6.QtGui import QCursor
+    import textwrap
+    text = "\n".join(textwrap.wrap(text, 46))     # tooltips do not wrap by themselves: a long
+    # line ran off the edge of the window (Bruce, 2026-12-16)
+    ic = QLabel("i")
+    ic.setFixedSize(20, 20)
+    ic.setAlignment(Qt.AlignCenter)
+    ic.setStyleSheet(f"background: {BRAND_TAB_ACTIVE_BG}; color: white; border-radius: 10px; "
+                     "font-weight: bold; font-style: italic;")
+    ic.setCursor(Qt.PointingHandCursor)
+    ic.setToolTip(text)
+    ic.mousePressEvent = lambda e: QToolTip.showText(QCursor.pos(), text, ic)
+    return ic
+
+
 def _make_preview_arrow(glyph, on_click):
     """One of the ‹ › paging buttons that flank a preview when several built
     files exist. Slim, dark, vertically centered against the preview box;
@@ -8805,7 +8922,7 @@ class TimelapsePanel(QWidget):
             r.addStretch(1)
             lay.addLayout(r)
 
-        def _pair_row(text1, combo1, text2, combo2):
+        def _pair_row(text1, combo1, text2, combo2, trailing=None):
             """Two short dropdowns on one line: the first with the usual label column,
             the second with its own bold label right after it."""
             r = QHBoxLayout()
@@ -8822,6 +8939,9 @@ class TimelapsePanel(QWidget):
             _l2.setFont(_lf)
             r.addWidget(_l2)
             r.addWidget(_fit_combo(combo2))
+            if trailing is not None:
+                r.addSpacing(6)
+                r.addWidget(trailing)
             r.addStretch(1)
             lay.addLayout(r)
 
@@ -8894,9 +9014,9 @@ class TimelapsePanel(QWidget):
         # a fixed quality and the number is its usual rate on noisy night frames;
         # a short clip can run higher (see timelapse_maker.py).
         self._quality_cb = QComboBox()
-        for key, label in (("standard", "Standard (about 30 Mbps)"),
-                           ("high", "High (about 60 Mbps)"),
-                           ("maximum", "Maximum (about 100 Mbps)")):
+        for key, label in (("standard", "Standard (30 Mbps)"),
+                           ("high", "High (60 Mbps)"),
+                           ("maximum", "Maximum (100 Mbps)")):
             self._quality_cb.addItem(label, key)
         self._quality_cb.setCurrentIndex(self._quality_cb.findData("standard"))
         self._quality_cb.setToolTip(
@@ -8909,7 +9029,6 @@ class TimelapsePanel(QWidget):
             self._fps_cb.addItem(f"{v} fps", v)
         self._fps_cb.setCurrentIndex(self._fps_cb.findData(24))  # default 24; _restore_choices overrides if saved
         _pair_row("Size", self._size_cb, "Frame rate", self._fps_cb)
-        _row("Quality", self._quality_cb)
 
         # Smoothing: each movie frame is a Lighten (brightest-pixel) stack of
         # the last N frames -- smooths flicker at the cost of the stars
@@ -8921,13 +9040,12 @@ class TimelapsePanel(QWidget):
         for v in (2, 3, 4, 5):
             self._blend_cb.addItem(f"{v} frames", v)
         self._blend_cb.setCurrentIndex(self._blend_cb.findData(3))  # default 3; _restore_choices overrides if saved
-        _row("Smoothing", self._blend_cb)
-        self._blend_hint = QLabel("Smooth blends each movie frame with the previous ones. "
-                                  "Higher values smooth out flicker, but stretch "
-                                  "each star into a slightly longer streak.")
-        self._blend_hint.setStyleSheet(f"color: {MUTED_TEXT};")
-        self._blend_hint.setWordWrap(True)
-        lay.addWidget(self._blend_hint)
+        # The explanation lives in a blue "i" beside the dropdown (hover or click), not in a
+        # line of text under it: that line cost a row of window height.
+        self._blend_hint = _info_icon(
+            "Smoothing blends each movie frame with the previous ones. Higher values smooth "
+            "out flicker, but stretch each star into a slightly longer streak.")
+        _pair_row("Quality", self._quality_cb, "Smoothing", self._blend_cb, self._blend_hint)
 
         # Smoothing has no meaning in Building Trails: that style keeps EVERY
         # earlier photo permanently, so a rolling window of 3 is neither more nor
@@ -9065,7 +9183,8 @@ class TimelapsePanel(QWidget):
         else:
             self._tl_caption.setVisible(False)
         self._poster.setCursor(Qt.PointingHandCursor if has else Qt.ArrowCursor)
-        self._poster.setToolTip("Click to play the timelapse video" if has else "")
+        # No tooltip on the preview picture: the play button says it, and a tip over the picture
+        # came up as a black bar on one Mac (2026-12-16).
         if getattr(self, "_open_vid_btn", None) is not None:
             self._open_vid_btn.setEnabled(has)
         self._set_poster()   # redraw with (or without) the play button overlay
@@ -9304,6 +9423,14 @@ class TimelapsePanel(QWidget):
         self._render_cancelled = False
         self._render_btn.setText("Stop")
         self._set_options_enabled(False)
+        # While rendering, the progress bar TAKES THE PLACE of the one-line estimate and carries
+        # the status text inside it, so the tab does not grow by two rows the moment a render
+        # starts (on a short screen that growth squeezed the window and piled the picture on top
+        # of the controls, Bruce 2026-12-16).
+        self._estimate_lbl.setVisible(False)
+        self._status_lbl.setVisible(False)
+        self._bar.setTextVisible(True)
+        self._bar.setAlignment(Qt.AlignCenter)
         self._bar.setVisible(True)
         self._bar.setValue(0)
         # Spinner + counting-up timer to the left of the phase text.
@@ -9328,8 +9455,15 @@ class TimelapsePanel(QWidget):
         self._spin_idx = (self._spin_idx + 1) % len(chars)
         elapsed = int(time.time() - getattr(self, "_render_started", time.time()))
         t = f"{elapsed // 60}m {elapsed % 60}s" if elapsed >= 60 else f"{elapsed}s"
-        self._status_lbl.setText(
+        self._bar.setFormat(
             f"{chars[self._spin_idx]}  {getattr(self, '_phase_text', 'Rendering…')}  {t}")
+
+    def _say(self, msg):
+        """Show an end-of-render message in the estimate line's slot (no extra row)."""
+        self._bar.setVisible(False)
+        self._status_lbl.setVisible(False)
+        self._estimate_lbl.setText(msg)
+        self._estimate_lbl.setVisible(True)
 
     def _on_proc_output(self):
         """Turn the video encoder's chatter into a moving progress bar, and keep
@@ -9366,13 +9500,11 @@ class TimelapsePanel(QWidget):
         self._render_btn.setEnabled(True)
         self._set_options_enabled(True)
         if self._render_cancelled:
-            self._bar.setVisible(False)
-            self._status_lbl.setText("Render cancelled.")
+            self._say("Render cancelled.")
             self._remove_partial()
             return
         if code == 0 and self._out_path and os.path.exists(self._out_path):
-            self._bar.setVisible(False)
-            self._status_lbl.setText(f"Done: {os.path.basename(self._out_path)}")
+            self._say(f"Done: {os.path.basename(self._out_path)}")
             self._play_path = self._out_path
             self._tl_idx = 0                    # a fresh render is newest: show it
             self._refresh_play_state()          # light up the play button + Open Video button
@@ -9385,11 +9517,10 @@ class TimelapsePanel(QWidget):
                 except Exception:
                     pass
         else:
-            self._bar.setVisible(False)
             _log_app_error("timelapse render failed",
                            detail=f"exit code {code}; last output:\n  "
                                   + "\n  ".join(getattr(self, "_out_tail", ["(none)"])))
-            self._status_lbl.setText("The timelapse didn't finish. The Star Log has the detail.")
+            self._say("The timelapse didn't finish. The Star Log has the detail.")
 
     def _remove_partial(self):
         """Delete a half-written output file left by a cancelled/failed render."""
@@ -9776,7 +9907,6 @@ class StarTrailPanel(QWidget):
         self._thumb.setFixedSize(_PREVIEW_W, _PREVIEW_H)
         self._thumb.setStyleSheet("background: #141414; border-radius: 6px;")
         self._thumb.setCursor(Qt.PointingHandCursor)
-        self._thumb.setToolTip("Click to open the star trail image")
         self._thumb.mousePressEvent = lambda e: self._open_star()
         self._ph = QLabel("Your star trail will appear here. Choose your options below, "
                           "then click Create Star Trail.")
@@ -10090,10 +10220,15 @@ class StarTrailPanel(QWidget):
         self._fmt_cb.activated.connect(lambda _i: setattr(self, "_fmt_touched", True))
         self._src_cb.currentIndexChanged.connect(self._sync_format_choices)
         self._sync_format_choices()
+        # Options the cleaned frames already carry are greyed (see _sync_already_done).
+        self._smooth_note_text = self._smooth_note.text()
+        self._smooth_prev_idx = None
+        self._src_cb.currentIndexChanged.connect(self._sync_already_done)
 
         # Hot-pixel / colored-speck removal. Composes with Comet mode (the backend runs
         # speck removal on the comet result), so only grayed while a build is running.
         self._hotpix_chk = QCheckBox("Remove hot pixels && colored specks (will take longer to render)")
+        self._hotpix_text = self._hotpix_chk.text()
         lay.addWidget(self._hotpix_chk)
 
         self._bar = QProgressBar()
@@ -10118,6 +10253,7 @@ class StarTrailPanel(QWidget):
         lay.addWidget(self._build_btn)
 
         self._sync_ready_state()
+        self._sync_already_done()
 
         # There was a line here telling people to stack their frames themselves
         # if they wanted more depth, because this tab only ever wrote a JPG. That
@@ -10128,6 +10264,38 @@ class StarTrailPanel(QWidget):
         # explained away.
 
         _make_labels_selectable(self)   # house rule: all GUI text is copy/paste-able
+
+    def _sync_already_done(self, *_):
+        """Grey out what the CLEANED frames already had done during cleaning, so it is not done
+        twice: hot-pixel removal (the cleaning's Remove hot pixels box) and, when Gap Fill ran,
+        Smooth & Thicken (both fill in the steps between frames). Only while the Source is the
+        cleaned frames: the original frames have had nothing done. A clean that left no note
+        (older runs) greys nothing."""
+        note = read_clean_note(self._cleaned) if self._cleaned else {}
+        on_cleaned = (self._src_cb.currentData() or "cleaned") == "cleaned"
+        busy = bool(getattr(self, "_proc", None) is not None
+                    and self._proc.state() != QProcess.NotRunning)
+        if busy:
+            return
+        specks_done = bool(on_cleaned and note.get("remove_specks"))
+        if specks_done:
+            self._hotpix_chk.setChecked(False)
+            self._hotpix_chk.setText("Hot pixels were already removed while cleaning")
+        else:
+            self._hotpix_chk.setText(self._hotpix_text)
+        self._hotpix_chk.setEnabled(not specks_done)
+        gap_done = bool(on_cleaned and note.get("gap_fill"))
+        if gap_done:
+            if self._smooth_prev_idx is None:
+                self._smooth_prev_idx = self._size_cb.currentIndex()
+            self._size_cb.setCurrentIndex(0)
+            self._smooth_note.setText("Gap Fill already filled in these frames")
+        else:
+            if self._smooth_prev_idx is not None:
+                self._size_cb.setCurrentIndex(self._smooth_prev_idx)
+                self._smooth_prev_idx = None
+            self._smooth_note.setText(self._smooth_note_text)
+        self._size_cb.setEnabled(not gap_done)
 
     def _sync_comet_len(self, *_):
         """Show the options of the picked style only (the stack under the style
@@ -10161,7 +10329,7 @@ class StarTrailPanel(QWidget):
         self._spin_idx = (self._spin_idx + 1) % len(chars)
         elapsed = int(time.time() - getattr(self, "_build_started", time.time()))
         t = f"{elapsed // 60}m {elapsed % 60}s" if elapsed >= 60 else f"{elapsed}s"
-        self._status_lbl.setText(
+        self._bar.setFormat(
             f"{chars[self._spin_idx]}  {getattr(self, '_phase_text', 'Building…')}  {t}")
 
     def _open_star(self):
@@ -10370,6 +10538,13 @@ class StarTrailPanel(QWidget):
         self._build_cancelled = False
         self._out_tail = []          # fresh output tail for this build
         self._build_btn.setText("Stop")
+        # The bar carries the status text inside it, and the "ready" banner steps aside while
+        # a new trail is made, so the tab grows by one slim bar instead of a bar plus a line
+        # (a short screen squeezed the window and piled the picture on the controls, 12-16).
+        self._ready_bar.setVisible(False)
+        self._status_lbl.setVisible(False)
+        self._bar.setTextVisible(True)
+        self._bar.setAlignment(Qt.AlignCenter)
         self._bar.setVisible(True)
         self._bar.setValue(0)
         # Spinner + counting-up timer to the left of the phase text.
@@ -10581,8 +10756,10 @@ class StarTrailPanel(QWidget):
         if 0 < getattr(self, "_seq_used", 0) < 10:
             self._mode_taper.setEnabled(False)
         self._sync_comet_len()   # re-gray Length if Blending Mode is Normal
+        self._sync_already_done()
         if self._build_cancelled:
             self._bar.setVisible(False)
+            self._sync_ready_state()
             self._status_lbl.setText("Build cancelled.")
             return
         _out = getattr(self, "_pending_out", self._star_path)

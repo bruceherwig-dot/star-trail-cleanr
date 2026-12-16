@@ -103,4 +103,151 @@ def test_timelapse_has_headings_fitted_dropdowns_and_a_size_and_rate_row():
         assert _fixed_h(cb), "a short dropdown must not stretch across the window"
     src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
     assert '_pair_row("Size", self._size_cb, "Frame rate", self._fps_cb)' in src
-    assert "self._blend_hint" in src, "the Smoothing note stays visible (hover tips are unreliable here)"
+    assert '_pair_row("Quality", self._quality_cb, "Smoothing", self._blend_cb, self._blend_hint)' in src
+    tip = t._blend_hint.toolTip()
+    assert t._blend_hint.text() == "i" and "stretch each star" in " ".join(tip.split())
+    assert max(len(line) for line in tip.split("\n")) <= 46, "the tip wraps, it does not run off the window"
+    assert t._blend_cb.parent() is t._quality_cb.parent()
+    assert t.minimumSizeHint().width() <= 548, "sharing a row must not make the tab wider than it was (548)"
+    assert t.minimumSizeHint().height() <= 780, "and one row less makes it shorter (was 823)"
+    # the old line of explanation under Smoothing is gone: no wrapped grey note in the panel
+    assert not [l for l in t.findChildren(QLabel) if l.text().startswith("Smooth blends")]
+    from PySide6.QtWidgets import QToolTip
+    assert hasattr(t._blend_hint, "mousePressEvent")
+
+
+def test_a_timelapse_render_swaps_the_estimate_line_for_the_bar_and_does_not_add_rows():
+    """Starting a render used to ADD a progress bar and a status line (about 60 px) to a tab that
+    already needed 765 px, so on a short screen the window was squeezed and the picture piled on
+    the controls (Bruce, 2026-12-16). Now the bar replaces the estimate line and carries the
+    status text; the end-of-render message goes back into the estimate line's slot."""
+    _app()
+    import star_trail_cleanr as S
+    td = tempfile.mkdtemp()
+    for i in range(12):
+        _jpg(Path(td) / f"IMG_{i:03d}.jpg")
+    t = S.TimelapsePanel(td, None, None)
+    src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
+    a = src.index("class TimelapsePanel(QWidget):")
+    body = src[a:src.index("\nclass _StatusLabel")]
+    assert "self._estimate_lbl.setVisible(False)" in body, "the estimate line steps aside for the bar"
+    assert "self._bar.setFormat(" in body and "self._status_lbl.setText(\n            f\"{chars" not in body
+    t._spin_idx = 0
+    t._tick_spinner()
+    assert "Rendering" in t._bar.format()
+    t._say("Done: x.mp4")
+    assert t._estimate_lbl.text() == "Done: x.mp4" and not t._estimate_lbl.isHidden()
+    assert t._bar.isHidden() and t._status_lbl.isHidden()
+
+
+def _panel_with_note(note):
+    import star_trail_cleanr as S
+    td = tempfile.mkdtemp()
+    for i in range(12):
+        _jpg(Path(td) / f"IMG_{i:03d}.jpg")
+    if note is not None:
+        S.write_clean_note(td, note[0], note[1])
+    orig = tempfile.mkdtemp()
+    for i in range(12):
+        _jpg(Path(orig) / f"IMG_{i:03d}.jpg")
+    return S, S.StarTrailPanel(td, None, original_folder=orig)
+
+
+def test_star_trail_greys_out_what_cleaning_already_did():
+    _app()
+    S, p = _panel_with_note((True, True))
+    assert not p._hotpix_chk.isEnabled() and not p._hotpix_chk.isChecked()
+    assert "already removed" in p._hotpix_chk.text()
+    assert not p._size_cb.isEnabled() and p._size_cb.currentData() == 0
+    assert "Gap Fill" in p._smooth_note.text()
+    # choosing the ORIGINAL frames brings both back: nothing was done to them
+    p._src_cb.setCurrentIndex(p._src_cb.findData("original"))
+    assert p._hotpix_chk.isEnabled() and p._size_cb.isEnabled()
+    assert p._hotpix_chk.text().startswith("Remove hot pixels")
+    p._src_cb.setCurrentIndex(p._src_cb.findData("cleaned"))
+    assert not p._hotpix_chk.isEnabled() and not p._size_cb.isEnabled()
+
+
+def test_star_trail_greys_only_what_was_done_and_nothing_for_old_cleans():
+    _app()
+    S, p = _panel_with_note((False, True))
+    assert not p._hotpix_chk.isEnabled() and p._size_cb.isEnabled()
+    S, p = _panel_with_note((True, False))
+    assert p._hotpix_chk.isEnabled() and not p._size_cb.isEnabled()
+    S, p = _panel_with_note(None)
+    assert p._hotpix_chk.isEnabled() and p._size_cb.isEnabled(), "no note: nothing greyed"
+
+
+def test_a_chosen_smoothing_comes_back_after_the_grey_out():
+    _app()
+    S, p = _panel_with_note((True, False))
+    p._src_cb.setCurrentIndex(p._src_cb.findData("original"))
+    p._size_cb.setCurrentIndex(2)
+    p._src_cb.setCurrentIndex(p._src_cb.findData("cleaned"))
+    assert p._size_cb.currentData() == 0
+    p._src_cb.setCurrentIndex(p._src_cb.findData("original"))
+    assert p._size_cb.currentIndex() == 2
+
+
+def test_the_clean_writes_and_clears_its_note():
+    src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
+    assert "os.remove(workspace_path(output_folder, _CLEAN_NOTE))" in src, "cleared at run start"
+    assert 'write_clean_note(output_folder, getattr(self, "gap_fill", False)' in src
+    import star_trail_cleanr as S
+    td = tempfile.mkdtemp()
+    S.write_clean_note(td, True, False)
+    assert S.read_clean_note(td) == {"gap_fill": True, "remove_specks": False}
+    assert S.read_clean_note(tempfile.mkdtemp()) == {"gap_fill": False, "remove_specks": False}
+
+
+def test_star_trail_build_puts_its_status_in_the_bar_and_hides_the_ready_banner():
+    _app()
+    p = _star_panel(True)
+    src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
+    a = src.index("class StarTrailPanel(QWidget):")
+    body = src[a:src.index("\nclass ", a + 10)]
+    assert "self._ready_bar.setVisible(False)\n        self._status_lbl.setVisible(False)" in body
+    assert "self._bar.setFormat(" in body
+    p._spin_idx = 0
+    p._tick_spinner()
+    assert "Building" in p._bar.format()
+    assert p._status_lbl.isHidden(), "the ticking text no longer opens a second line"
+
+
+def test_tooltips_always_have_readable_colours_in_both_modes():
+    """A tip showed as a thin black bar on hover (dark text on a dark tip window, 2026-12-16).
+    _apply_theme now states the tip colours outright, light and dark."""
+    _app()
+    import star_trail_cleanr as S
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QApplication, QToolTip
+
+    def lum(c):
+        return 0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()
+    real = S._detect_mode
+    try:
+        for mode in ("light", "dark"):
+            S._detect_mode = lambda m=mode: m
+            S._apply_theme()
+            pal = QToolTip.palette()
+            gap = abs(lum(pal.color(QPalette.ToolTipText)) - lum(pal.color(QPalette.ToolTipBase)))
+            assert gap > 120, f"{mode}: tip text and tip background are too close ({gap:.0f})"
+            css = QApplication.instance().styleSheet()
+            assert "QToolTip {" in css and "background-color: #" in css, f"{mode}: the stylesheet states the tip colours too"
+    finally:
+        S._detect_mode = real
+        S._apply_theme()
+
+
+def test_the_preview_pictures_carry_no_tooltip():
+    """The Timelapse poster and the Star Trail picture showed a tip that drew as a black bar on one
+    Mac; the play button and the picture already say what a click does (2026-12-16)."""
+    _app()
+    import star_trail_cleanr as S
+    td = tempfile.mkdtemp()
+    for i in range(12):
+        _jpg(Path(td) / f"IMG_{i:03d}.jpg")
+    t = S.TimelapsePanel(td, None, None)
+    assert t._poster.toolTip() == ""
+    p = _star_panel(True)
+    assert p._thumb.toolTip() == ""
