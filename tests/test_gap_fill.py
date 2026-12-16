@@ -197,3 +197,14 @@ def test_with_the_box_off_the_engine_writes_the_frame_itself():
     a = eng.index("def _gap_fill(frame, i_core):")
     assert "if gapfiller is None:\n            return frame" in eng[a:a + 400]
     assert 'getattr(args, "gap_fill", False)' in eng
+
+
+def test_the_time_estimate_counts_gap_fill_and_does_not_save_it():
+    gui = _text("star_trail_cleanr.py")
+    assert "_GAP_FILL_SEC_PER_MP = 0.18" in gui
+    assert "seeded_sec_per_frame += _gap_fill_spf" in gui, "the up-front estimate includes it"
+    a = gui.index("_gap_fill_spf = (")
+    assert 'getattr(self, "gap_fill", False)' in gui[a:a + 250], "only when the box is ticked"
+    assert "final_sec_per_frame - _gap_fill_spf" in gui, "the saved speed leaves it out"
+    # 20 MP frame, machine like the measured one: about 3.6 s a frame, 13 min over 222
+    assert abs(0.18 * 20 - 3.6) < 0.01 and 12.5 < 222 * 3.6 / 60 < 14

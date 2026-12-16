@@ -349,6 +349,11 @@ _EST_SEC_PER_MP = {
     "tiff16": 0.30,
     "raw":    0.34,
 }
+# Gap Fill adds this many seconds per frame per megapixel (measured 2026-12-15: 72 s for
+# 20 frames of 20 MP, motion tracking 48 s + folding 24 s, on Bruce's Mac). Added to the
+# up-front estimate when the box is ticked, and taken back out of the speed saved for the
+# next run, so a plain run after a Gap Fill run is not estimated too slow.
+_GAP_FILL_SEC_PER_MP = 0.18
 _EST_SEC_PER_MP_DEFAULT = 0.22   # unknown format -> overall median of the above
 
 
@@ -2151,6 +2156,10 @@ class CleanerWorker(QThread):
             except (OSError, ValueError, KeyError):
                 pass
             seeded_sec_per_frame = model_sec_per_frame * machine_factor
+            # Gap Fill's cost, on the same machine scale as the rest.
+            _gap_fill_spf = (_GAP_FILL_SEC_PER_MP * megapixels * machine_factor
+                             if getattr(self, "gap_fill", False) else 0.0)
+            seeded_sec_per_frame += _gap_fill_spf
 
             est_processing_start_t = None   # set when first frame tick fires
             est_batches_done_frames = 0     # sum of frame counts of fully-completed batches
@@ -2700,6 +2709,10 @@ class CleanerWorker(QThread):
             if est_processing_start_t is not None and est_batches_done_frames > 0:
                 processing_elapsed = time.time() - est_processing_start_t
                 final_sec_per_frame = processing_elapsed / est_batches_done_frames
+                if _gap_fill_spf > 0:
+                    # Save the speed WITHOUT Gap Fill so the next run's seed is not skewed.
+                    final_sec_per_frame = max(0.25 * final_sec_per_frame,
+                                              final_sec_per_frame - _gap_fill_spf)
                 try:
                     _timing_dir = os.path.dirname(_timing_path)
                     os.makedirs(_timing_dir, exist_ok=True)
