@@ -1287,20 +1287,8 @@ GAPFILL_PROBE_PAIRS = 5           # frame pairs spread through the sequence that
 _GAPFILL_GRIDS = {}
 
 
-def _flow_gray(im):
-    """8-bit picture the motion tracker works on: the frame softened a little, with
-    faint stars lifted so they have an edge to follow. Only used to FIND motion."""
-    if im.dtype == np.uint16:
-        im = (im >> 8).astype(np.uint8)
-    g = cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY), (0, 0), 2.5).astype(np.float32)
-    return np.clip(255.0 * np.sqrt(np.clip(g - 8.0, 0, None) / 60.0), 0, 255).astype(np.uint8)
-
-
-def _pair_flow(prev, cur):
-    """(h, w, 2) float32: how far each pixel's content moved from `prev` to `cur`,
-    tracked on the full-size frames (never a shrunken copy)."""
-    return cv2.calcOpticalFlowFarneback(_flow_gray(prev), _flow_gray(cur), None,
-                                        0.5, 4, 21, 5, 7, 1.5, 0)
+# Motion tracking is shared with Gap Fill (modules/gapfill.py), where it is explained.
+from modules.gapfill import flow_gray as _flow_gray, pair_flow as _pair_flow  # noqa: E402
 
 
 def _probe_star_step(dirpath, names):

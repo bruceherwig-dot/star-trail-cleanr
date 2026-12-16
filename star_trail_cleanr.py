@@ -1565,7 +1565,7 @@ class CleanerWorker(QThread):
 
     def __init__(self, folder, output_folder, frame_limit, mask_path=None,
                  output_format="jpg", jpeg_quality=85, frame_start=0, frame_end=0,
-                 max_batch=20, mem_note="", twin_prefer="raw", trim_end=0):
+                 max_batch=20, mem_note="", twin_prefer="raw", trim_end=0, gap_fill=False):
         """Capture the run's settings; the actual work happens in run().
 
         Inputs:
@@ -1600,6 +1600,9 @@ class CleanerWorker(QThread):
         self.mask_path = mask_path
         self.output_format = output_format
         self.jpeg_quality = jpeg_quality
+        # Gap Fill (the Main page box): the engine folds the in-between steps of the star
+        # motion into each frame as it writes it (modules/gapfill.py, --gap-fill).
+        self.gap_fill = bool(gap_fill)
         # "raw" or "nonraw": when a frame exists as both a RAW and a JPG/TIFF,
         # which to process. Chosen by the user in _validate's one-time prompt;
         # passed through to each worker subprocess so both sides dedup alike.
@@ -2297,6 +2300,8 @@ class CleanerWorker(QThread):
                     cmd.extend(["--hot-pixel-map", hot_map_file])
                 cmd.extend(["--output-format", self.output_format,
                             "--jpeg-quality", str(self.jpeg_quality)])
+                if self.gap_fill:
+                    cmd.append("--gap-fill")
                 cmd.extend(["--twin-prefer", self.twin_prefer])
                 cmd.extend(["--expected-width", str(dominant[0]),
                             "--expected-height", str(dominant[1])])
@@ -5269,6 +5274,24 @@ class MainWindow(QMainWindow):
         # against Inter and silently hid the digits on Windows where
         # native arrows take up more horizontal room.
         hp_row.addWidget(self._jpeg_quality)
+        hp_row.addSpacing(18)
+
+        # Gap Fill (2026-12-15, asked for by Francesco Gerardi, who stacks the cleaned
+        # photos in After Effects). Off unless ticked; the choice is kept. The cleaning
+        # engine folds the in-between steps of the star motion into each frame just before
+        # it writes it (--gap-fill, modules/gapfill.py), so the cleaned photos, the star
+        # trail and the video all come out with the gaps between the stars closed.
+        self._gapfill_chk = QCheckBox("Gap Fill (takes longer to render)")
+        self._gapfill_chk.setFont(step_font)
+        self._gapfill_chk.setChecked(SETTINGS.value("gap_fill", False, type=bool))
+        self._gapfill_chk.toggled.connect(lambda v: SETTINGS.setValue("gap_fill", bool(v)))
+        self._gapfill_chk.setToolTip(
+            "Closes the gaps between the stars in every cleaned photo, so each star is\n"
+            "a short dash instead of a dot and the photos stack into solid trails in\n"
+            "other software. Your original photos are not changed. The cleaned photos\n"
+            "are written already gap-filled, so keep this off if you want them plain.\n"
+            "Adds about 3 to 4 seconds per photo.")
+        hp_row.addWidget(self._gapfill_chk)
         hp_row.addStretch(1)
 
         self._format_combo.currentTextChanged.connect(self._on_format_changed)
@@ -7007,7 +7030,8 @@ class MainWindow(QMainWindow):
             trim_end=trim_end,
             max_batch=getattr(self, "_max_batch", 20),
             mem_note=getattr(self, "_mem_note", ""),
-            twin_prefer=getattr(self, "_twin_prefer", "raw"))
+            twin_prefer=getattr(self, "_twin_prefer", "raw"),
+            gap_fill=self._gapfill_chk.isChecked())
         self.worker.progress.connect(self._on_progress)
         self.worker.status.connect(self._on_status)
         self.worker.batch_info.connect(self._on_batch_info)

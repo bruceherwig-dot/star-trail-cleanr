@@ -962,6 +962,11 @@ def main():
                              "use only the older spine-and-tips splitter. For A/B comparisons.")
     parser.add_argument("--foreground-mask", type=str, default=None,
                         help="Path to foreground mask (white=foreground to exclude)")
+    parser.add_argument("--gap-fill", action="store_true",
+                        help="Gap Fill: fold the in-between steps of the star motion into each "
+                             "cleaned frame just before it is written, so stars are short dashes "
+                             "and a stack of the frames has no gaps (modules/gapfill.py). Off by "
+                             "default; takes about 3-4 s a frame.")
     parser.add_argument("--skip-boundary", type=int, default=0,
                         help="Skip first/last N frames from output (default 0)")
     parser.add_argument("--hot-pixel-map", type=str, default=None,
@@ -2492,6 +2497,37 @@ def main():
         if 0 <= _abs < len(frames_all):
             neighbor_masks[_abs] = _m
 
+    # Gap Fill (--gap-fill): every frame that is written gets the in-between steps of the
+    # star motion folded in first. The motion is tracked on the ORIGINAL frames (this one
+    # and the next; the last frame of the run uses the pair before it).
+    gapfiller = None
+    _gf_ground = None
+    if getattr(args, "gap_fill", False):
+        from modules.gapfill import GapFiller
+
+        def _free_bytes():
+            try:
+                import psutil
+                return float(psutil.virtual_memory().available)
+            except Exception:
+                return None
+        gapfiller = GapFiller(available_bytes=_free_bytes)
+        if fg_mask is not None and fg_mask.shape[:2] == frames_all[0].shape[:2]:
+            _gf_ground = fg_mask > 0
+
+    def _gap_fill(frame, i_core):
+        """`frame` with the gaps closed when Gap Fill is on; otherwise `frame` itself."""
+        if gapfiller is None:
+            return frame
+        _ab = i_core + core_start
+        if _ab + 1 < len(frames_all):
+            _ra, _rb = frames_all[_ab], frames_all[_ab + 1]
+        elif _ab >= 1:
+            _ra, _rb = frames_all[_ab - 1], frames_all[_ab]
+        else:
+            return frame
+        return gapfiller.fill(frame, _ra, _rb, _gf_ground)
+
     n_repaired = 0
     running_trail_total = 0
     total_trail = 0
@@ -2532,6 +2568,7 @@ def main():
                 if repair_dbg:
                     for _rk, _rv in (repair_dbg.get("timing") or {}).items():
                         _tacc("rp_" + _rk, float(_rv))
+                cleaned = _gap_fill(cleaned, i)
                 _tw = time.perf_counter()
                 _write_output(fp.stem, cleaned, icc_profile=icc_profile, exif_bytes=frame_exif, dpi=dpi, src=fp)
                 _tacc("write_s", time.perf_counter() - _tw)
@@ -2544,8 +2581,9 @@ def main():
                     repair_dbg["repair_sec"] = round(_rep_s, 3)
                     logger.log(repair_dbg)
             else:
+                _write_img = _gap_fill(img, i)
                 _tw = time.perf_counter()
-                _write_output(fp.stem, img, icc_profile=icc_profile, exif_bytes=frame_exif, dpi=dpi, src=fp)
+                _write_output(fp.stem, _write_img, icc_profile=icc_profile, exif_bytes=frame_exif, dpi=dpi, src=fp)
                 _tacc("write_s", time.perf_counter() - _tw)
                 if logger is not None:
                     logger.log({"type": "repair", "frame": fp.stem,
@@ -2556,6 +2594,11 @@ def main():
         running_trail_total += trail_count
         print(f"FRAME_TRAIL_COUNT: {running_trail_total}", flush=True)
 
+    if gapfiller is not None:
+        print(f"  Gap Fill: {gapfiller.filled} frames filled "
+              f"({gapfiller.between_total} in-between steps folded in), "
+              f"{gapfiller.skipped} left as they were"
+              + (f" ({'; '.join(gapfiller.notes)})" if gapfiller.notes else ""), flush=True)
     _flush_finder_comments()        # one Finder launch for the whole batch (macOS only)
 
     def _fmt_s(s):

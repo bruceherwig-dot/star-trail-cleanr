@@ -52,6 +52,12 @@ Everything follows from that:
      from the frames either side, morphs between them, and lays that over the
      trail. The stars survive because they genuinely were there a few pixels
      along, one frame earlier and later.
+   - *Gap Fill* (optional, the "Gap Fill" box, `--gap-fill`, `modules/gapfill.py`):
+     just before each cleaned frame is written, the in-between steps of the star
+     motion (tracked on the original frame and its neighbour) are folded into it,
+     so stars are short dashes. Because it happens before the write, the star trail
+     and video stacked from the cleaned frames come out filled with no extra pass.
+     Never stops a run: on any problem the frame is written as it was.
    - Write cleaned copies. **Originals are never modified.**
 4. **Build the extras** (`make_share_clip.py`, `modules/share_stacker.py`)
    The star trail stack, the before/after video, the timelapse.
