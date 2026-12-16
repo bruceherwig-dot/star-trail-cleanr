@@ -788,6 +788,38 @@ def find_speck_map(paths, read_frame, big, fg_mask, run_map=None):
     return allmap
 
 
+def _add_persistent_specks(allmap, paths, read_frame, big, fg_mask, H_W):
+    """`allmap` plus the specks the persistence finder (modules/frame_specks.py) finds in the
+    run's photos. Never raises: on any problem the map comes back as it was."""
+    try:
+        from modules.frame_specks import build_sequence_map
+        H, W = H_W
+
+        def _read(i):
+            f = read_frame(paths[i])
+            if f is None or f.shape[:2] != (H, W) or f.dtype != np.uint8:
+                return None
+            return f
+
+        notes = []
+        extra = build_sequence_map(_read, len(paths), fg_mask, notes)
+        if extra is None:
+            if notes:
+                print("  whole-run speck check: nothing added (" + "; ".join(dict.fromkeys(notes)) + ")",
+                      flush=True)
+            return allmap
+        extra_u8 = extra.astype(np.uint8) * 255
+        before = int((allmap > 0).sum())
+        merged = cv2.bitwise_or(allmap, extra_u8)
+        merged = _drop_not_brighter(as_8bit(big), merged)
+        print(f"  whole-run speck check added {int((merged > 0).sum()) - before} pixels to the map",
+              flush=True)
+        return merged
+    except Exception as e:
+        print(f"  whole-run speck check skipped ({type(e).__name__})", flush=True)
+        return allmap
+
+
 def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
                   run_map=None):
     """Remove sky hot pixels / colored specks and return a cleaned stack.
@@ -821,6 +853,12 @@ def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
     paths = [os.path.join(cleaned_dir, n) for n in names]
     allmap = find_speck_map(paths, read_frame, big, fg_mask, run_map)
     H, W = big.shape[:2]
+    # The stack-based finder above picks its candidates from the finished stack with fixed
+    # brightness cutoffs, and on a bright sky it misses most specks (48 of 167 on one set). Add
+    # the persistence finder the cleaning engine uses: a pixel that stands out from its own
+    # surroundings in 80% of ~30 photos spread across the run. Then the same "must be brighter
+    # than its surroundings" check as everything else.
+    allmap = _add_persistent_specks(allmap, paths, read_frame, big, fg_mask, H_W=(H, W))
     with step_timer.step("dots.fill"):
         out, n_specks, n_lifted = _fill_specks(big, allmap)
     print(f"  removing {n_specks} specks ({n_lifted} needed lifting to sky level)",

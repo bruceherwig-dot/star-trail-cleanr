@@ -1956,6 +1956,7 @@ def main():
     # Sky hot pixels and colored specks, removed from every photo BEFORE Gap Fill (which
     # would otherwise drag each one along with the stars into a dash). Found once per batch
     # on the batch's own photos, then replaced in all of them (modules/frame_specks.py).
+    _speck_total_s = 0.0
     if args.remove_specks:
         from modules.frame_specks import SpeckFixer
         _tsp = time.perf_counter()
@@ -2007,7 +2008,8 @@ def main():
                 if is_16bit:
                     _fixer.apply(frames_8bit_all[_k])
             step_timer.count("frame_specks.apply", "frames", len(frames_all))
-        step_timer.add("frame_specks.total", time.perf_counter() - _tsp)
+        _speck_total_s = time.perf_counter() - _tsp
+        step_timer.add("frame_specks.total", _speck_total_s)
         print("  " + _fixer.summary(), flush=True)
 
     # Resolution scaling for min_area filter.
@@ -2120,6 +2122,8 @@ def main():
     _tacc("hot_pixel_s", _hotpix_s)
     _tacc("model_load_s", _model_load_s)
     _tacc("star_size_s", _star_size_s)
+    if _speck_total_s > 0:
+        _tacc("speck_removal_s", _speck_total_s)      # the Remove hot pixels box (own stage in the Star Log)
 
     # New modular pipeline is THE detector -- no fallback. Stages 3/4
     # (fallback_polys, link_gaps) are not built yet -> off. The static FP
@@ -2588,6 +2592,13 @@ def main():
         """`frame` with the gaps closed when Gap Fill is on; otherwise `frame` itself."""
         if gapfiller is None:
             return frame
+        _tg0 = time.perf_counter()
+        try:
+            return _gap_fill_inner(frame, i_core)
+        finally:
+            _tacc("gap_fill_s", time.perf_counter() - _tg0)     # its own stage in the Star Log
+
+    def _gap_fill_inner(frame, i_core):
         _ab = i_core + core_start
         if _ab + 1 < len(frames_all):
             _ra, _rb = frames_all[_ab], frames_all[_ab + 1]

@@ -6,6 +6,7 @@ promises: the specks go, nothing else changes, and a problem never costs a photo
 import sys
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -263,6 +264,69 @@ def test_the_engine_and_the_gui_share_one_run_map_file_per_run():
     assert 'cmd.extend(["--speck-map", speck_map_file])' in gui
     assert gui.index("os.remove(speck_map_file)") < gui.index('cmd.extend(["--speck-map"'), \
         "the old map is cleared before any batch can read it"
+
+
+def test_a_slow_star_with_a_halo_is_left_alone_but_a_sharp_speck_is_not():
+    rng = np.random.default_rng(5)
+    frames = []
+    for i in range(20):
+        f = np.full((400, 500, 3), 60, np.uint8) + rng.integers(0, 4, (400, 500, 3), dtype=np.uint8)
+        cv2.circle(f, (150, 200), 9, (170, 170, 170), -1)     # a bright star that barely moves
+        cv2.GaussianBlur(f, (0, 0), 2.5, dst=f)               # soft edges, so a halo
+        f[199:202, 149:152] = 215                             # a slightly brighter centre
+        f[300:302, 350:352] = (255, 255, 255)                 # a sharp stuck pixel on plain sky
+        f[40 + i * 15, 60 + i * 9] = 220                      # a moving star keeps the motion check honest
+        frames.append(f)
+    sdm, old = _no_motion_check()
+    try:
+        m = frame_specks.find_persistent_specks(frames, np.zeros((400, 500), np.uint8), [])
+    finally:
+        sdm._sky_motion = old
+    assert m is not None and m[300:302, 350:352].any(), "the sharp speck on plain sky is marked"
+    assert not m[185:216, 135:166].any(), "the haloed star is not"
+
+
+def test_the_star_trail_tab_adds_the_whole_run_finder_to_its_own():
+    import modules.sky_dots as sd
+    sdm, old = _no_motion_check()
+    try:
+        frames = _batch(n=20)
+        paths = [f"p{i}" for i in range(20)]
+        stack = frames[0].copy()
+        for f in frames[1:]:
+            np.maximum(stack, f, out=stack)
+        base = np.zeros((400, 500), np.uint8)
+        out = sd._add_persistent_specks(base, paths, lambda p: frames[int(p[1:])], stack, None, (400, 500))
+        assert out[70:72, 90:92].all(), "the stuck pixel the old finder never saw is now in the map"
+        assert not out[38:46, :].any(), "and the moving star is not"
+    finally:
+        sdm._sky_motion = old
+
+
+def test_that_addition_never_raises_and_hands_back_the_map_on_trouble():
+    import modules.sky_dots as sd
+    base = np.zeros((50, 50), np.uint8)
+    base[3, 3] = 255
+    def boom(p):
+        raise RuntimeError("disk")
+    out = sd._add_persistent_specks(base, ["a"] * 30, boom, np.zeros((50, 50, 3), np.uint8), None, (50, 50))
+    assert out is base or np.array_equal(out, base)
+
+
+def test_remove_specks_uses_it_before_filling_and_the_star_log_names_the_new_stages():
+    src = (ROOT / "modules" / "sky_dots.py").read_text(encoding="utf-8")
+    body = src[src.index("def remove_specks("):]
+    assert body.index("_add_persistent_specks(") < body.index("_fill_specks(")
+    guide = (ROOT / "modules" / "step_guide.py").read_text(encoding="utf-8")
+    assert '"gap_fill_s"' in guide and '"speck_removal_s"' in guide
+    eng = (ROOT / "astro_clean_v5.py").read_text(encoding="utf-8")
+    assert '_tacc("gap_fill_s"' in eng and '_tacc("speck_removal_s"' in eng
+
+
+def test_the_saved_speed_takes_back_the_measured_extra_time_not_the_model():
+    gui = (ROOT / "star_trail_cleanr.py").read_text(encoding="utf-8")
+    assert 'for _xk in ("gap_fill_s", "speck_removal_s")' in gui
+    assert "extra_seconds_run / est_batches_done_frames" in gui
 
 
 def test_the_engine_removes_specks_before_gap_fill_and_only_when_asked():

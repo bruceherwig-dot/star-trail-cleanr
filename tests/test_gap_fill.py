@@ -205,6 +205,7 @@ def test_the_time_estimate_counts_gap_fill_and_does_not_save_it():
     assert "seeded_sec_per_frame += _gap_fill_spf" in gui, "the up-front estimate includes it"
     a = gui.index("_gap_fill_spf = (")
     assert 'getattr(self, "gap_fill", False)' in gui[a:a + 250], "only when the box is ticked"
-    assert "final_sec_per_frame - _gap_fill_spf" in gui, "the saved speed leaves it out"
+    assert "final_sec_per_frame - _extra_spf" in gui, "the saved speed leaves it out"
+    assert "else _gap_fill_spf" in gui, "and falls back to the model only if nothing was measured"
     # 20 MP frame, machine like the measured one: about 3.6 s a frame, 13 min over 222
     assert abs(0.18 * 20 - 3.6) < 0.01 and 12.5 < 222 * 3.6 / 60 < 14

@@ -2048,6 +2048,7 @@ class CleanerWorker(QThread):
             frames_cleaned = 0
             total_trails_run = 0
             total_frames_run = 0
+            extra_seconds_run = 0.0     # measured Gap Fill + hot-pixel seconds, all batches
             step_seconds_run = {}       # where the run's time went, summed over batches (opt-in report)
             from modules import run_timing_report as _rtr0
             self.run_timing = _rtr0.new_accumulator()   # every step, every batch (the Star Log's run timing block)
@@ -2433,7 +2434,12 @@ class CleanerWorker(QThread):
                     if proc_line.startswith("BATCH_STEP_DETAIL:"):
                         try:
                             from modules import run_timing_report as _rtr
-                            _rtr.merge(self.run_timing, json.loads(proc_line.split(":", 1)[1].strip()))
+                            _detail = json.loads(proc_line.split(":", 1)[1].strip())
+                            _rtr.merge(self.run_timing, _detail)
+                            # What Gap Fill and hot-pixel removal REALLY cost this batch, to be
+                            # taken back out of the speed saved for the next run's seed.
+                            for _xk in ("gap_fill_s", "speck_removal_s"):
+                                extra_seconds_run += float((_detail.get("timing") or {}).get(_xk, [0, 0.0])[1])
                         except Exception:
                             pass
                         continue
@@ -2733,10 +2739,16 @@ class CleanerWorker(QThread):
             if est_processing_start_t is not None and est_batches_done_frames > 0:
                 processing_elapsed = time.time() - est_processing_start_t
                 final_sec_per_frame = processing_elapsed / est_batches_done_frames
-                if _gap_fill_spf > 0:
-                    # Save the speed WITHOUT Gap Fill so the next run's seed is not skewed.
+                if _gap_fill_spf > 0 or extra_seconds_run > 0:
+                    # Save the speed WITHOUT Gap Fill and hot-pixel removal, so the next run's seed
+                    # (which adds them back when their boxes are ticked) is not skewed. The time they
+                    # took is the engine's own measurement; the model is only the fallback. Using the
+                    # model here, scaled by a machine factor an earlier Gap Fill run had inflated,
+                    # drove the saved speed to its floor (2026-12-16: 1h 10m estimated, 28m 48s real).
+                    _extra_spf = (extra_seconds_run / est_batches_done_frames
+                                  if extra_seconds_run > 0 else _gap_fill_spf)
                     final_sec_per_frame = max(0.25 * final_sec_per_frame,
-                                              final_sec_per_frame - _gap_fill_spf)
+                                              final_sec_per_frame - _extra_spf)
                 try:
                     _timing_dir = os.path.dirname(_timing_path)
                     os.makedirs(_timing_dir, exist_ok=True)

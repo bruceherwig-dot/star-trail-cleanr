@@ -43,10 +43,13 @@ NOISE_SIGMAS = 4.5         # and at least this many of the photo's own noise
 MAX_GROWN_AREA = 150       # a speck grown by 2 px that is still bigger than this is not a speck
 SEQ_SAMPLE = 30            # photos spread across the whole run for the run-wide map
 MIN_SEQ_FRAMES = 12        # fewer photos than this in the run (or readable) is not enough
+PCT = 60                   # which share of the ring 3-4 px out is used for the halo test (50 = the median)
+GLOW_MIN = 8.0             # the ring 3-4 px out (its upper quarter) must be this many levels above the sky 7-9 px out to count as a halo
+GLOW_FRACTION = 0.5        # and above this share of the spot's own height over the sky
 MIN_STAR_TRAVEL_PX = 3.0   # a star would move at least this far over the batch, else abstain
 
 
-def _add_hits(hits, frame):
+def _add_hits(hits, frame, mean_sum=None):
     """Count, for every pixel, one more photo in which it stands out from its own surroundings
     (more than MIN_EXCESS levels, and more than NOISE_SIGMAS of this photo's noise, above the
     median of its 7x7 neighbourhood)."""
@@ -56,9 +59,37 @@ def _add_hits(hits, frame):
     samp = ex[::8, ::8].ravel()
     sigma = 1.4826 * float(np.median(np.abs(samp - np.median(samp))))
     hits += (ex > max(MIN_EXCESS, NOISE_SIGMAS * sigma)).astype(np.uint8)
+    if mean_sum is not None:
+        mean_sum += g
 
 
-def _speck_map_from_hits(hits, need, fg_mask, notes, read_motion_frame, span):
+def _drop_glowing(keep, lab, cen, mean_img, raw_area):
+    """Clear `keep` for every spot that has a glow around it in the average photo.
+
+    A stuck pixel is a sharp dot on ordinary sky. A star that barely moves (near the pole, or
+    simply a slow sky) is a core with a halo: the pixels 2 to 4 px out are well above the sky
+    6 to 8 px out. Averaging the photos blurs away every star that moved, so what is left
+    glowing is a star that stayed. Returns how many were dropped."""
+    h, w = mean_img.shape
+    dropped = 0
+    for i in np.nonzero(keep)[0]:
+        cx, cy = int(round(cen[i, 0])), int(round(cen[i, 1]))
+        y0, y1, x0, x1 = max(0, cy - 10), min(h, cy + 11), max(0, cx - 10), min(w, cx + 11)
+        crop = mean_img[y0:y1, x0:x1]
+        yy, xx = np.ogrid[y0:y1, x0:x1]
+        d = np.maximum(np.abs(yy - cy), np.abs(xx - cx))
+        core = float(crop[d <= 1].max())
+        outer = float(np.median(crop[(d >= 7) & (d <= 9)]))
+        inner = float(np.percentile(crop[(d >= 3) & (d <= 4)], PCT))
+        if core - outer <= 0:
+            continue
+        if inner - outer > max(GLOW_MIN, GLOW_FRACTION * (core - outer)):
+            keep[i] = False
+            dropped += 1
+    return dropped
+
+
+def _speck_map_from_hits(hits, need, fg_mask, notes, read_motion_frame, span, mean_img=None):
     """Turn the per-pixel counts into the final speck map (bool), applying every guard.
 
     `read_motion_frame(i)` returns photo i of the run, and `span` is how many photos apart
@@ -91,6 +122,10 @@ def _speck_map_from_hits(hits, need, fg_mask, notes, read_motion_frame, span):
     cen = np.zeros((nlab, 2))
     cen[:, 0] = np.bincount(ids_, weights=xs_, minlength=nlab) / np.maximum(raw_area, 1)
     cen[:, 1] = np.bincount(ids_, weights=ys_, minlength=nlab) / np.maximum(raw_area, 1)
+    if mean_img is not None:
+        dropped = _drop_glowing(keep, lab, cen, mean_img, raw_area)
+        if dropped:
+            notes.append(f"{dropped} spots with a star-like glow around them were left alone")
     # sky motion: protect anything a star could still be sitting on after the whole span
     motion = None
     try:
@@ -162,10 +197,11 @@ def find_persistent_specks(frames8, fg_mask=None, notes=None):
     h, w = frames8[0].shape[:2]
     need = max(4, int(np.ceil(PERSIST_FRACTION * n)))
     hits = np.zeros((h, w), np.uint8)
+    msum = np.zeros((h, w), np.float32)
     for f in frames8:
-        _add_hits(hits, f)
+        _add_hits(hits, f, msum)
     reader = _Reader(lambda i: frames8[i], n if n >= 3 else 0)
-    return _speck_map_from_hits(hits, need, fg_mask, notes, reader, n - 1)
+    return _speck_map_from_hits(hits, need, fg_mask, notes, reader, n - 1, msum / n)
 
 
 def build_sequence_map(read_frame8, n_total, fg_mask=None, notes=None, k=SEQ_SAMPLE):
@@ -186,6 +222,7 @@ def build_sequence_map(read_frame8, n_total, fg_mask=None, notes=None, k=SEQ_SAM
             return None
         idx = np.unique(np.linspace(0, n_total - 1, min(k, n_total)).round().astype(int))
         hits = None
+        msum = None
         used = []
         for i in idx.tolist():
             f = read_frame8(i)
@@ -193,16 +230,18 @@ def build_sequence_map(read_frame8, n_total, fg_mask=None, notes=None, k=SEQ_SAM
                 continue
             if hits is None:
                 hits = np.zeros(f.shape[:2], np.uint8)
+                msum = np.zeros(f.shape[:2], np.float32)
             elif f.shape[:2] != hits.shape:
                 continue
-            _add_hits(hits, f)
+            _add_hits(hits, f, msum)
             used.append(i)
         if hits is None or len(used) < MIN_SEQ_FRAMES:
             notes.append("too few photos could be read for a whole-run check")
             return None
         need = int(np.ceil(PERSIST_FRACTION * len(used)))
         reader = _Reader(read_frame8, n_total)
-        return _speck_map_from_hits(hits, need, fg_mask, notes, reader, used[-1] - used[0])
+        return _speck_map_from_hits(hits, need, fg_mask, notes, reader, used[-1] - used[0],
+                                    msum / len(used))
     except Exception as e:
         notes.append(f"whole-run check stopped ({type(e).__name__})")
         return None

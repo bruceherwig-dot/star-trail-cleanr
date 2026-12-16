@@ -266,6 +266,8 @@ STAGES = [
     ("dp_ground_filter_s", "Ground filter", "Drops detections that are really foreground edges."),
     ("filter_small_s", "Dropping tiny pieces", "Removes pieces too small to be a real trail."),
     ("static_fp_s", "Static filter", "Removes detections that sit at the same spot in every frame, which are fixed objects."),
+    ("speck_removal_s", "Removing hot pixels", "Finds stuck sensor pixels in the sky (once for the run, then in each batch) and replaces them in every photo. Only when the box is ticked."),
+    ("gap_fill_s", "Gap Fill", "Follows the stars' motion and folds the in-between steps into each photo so dotted trails become solid. Only when the box is ticked."),
     ("repair_s", "Repairing frames", "Fills each trail with clean sky borrowed from the neighbouring frames."),
     ("write_s", "Writing frames", "Saves each cleaned frame."),
 ]

@@ -82,6 +82,12 @@ Everything follows from that:
    The star trail stack, the before/after video, the timelapse.
 5. **Report** (`modules/usage_report.py`) — one small anonymous record, only if
    the user opted in.
+  A spot with a star-like halo in the average photo is left alone (a slow star looks like a
+  stuck pixel to the persistence test). The Star Trail tab's own speck box adds this same
+  whole-run finder to its stack-based one (`sky_dots._add_persistent_specks`), because the
+  stack-based one alone caught 48 of 167 specks on a bright sky. Gap Fill and the hot-pixel step
+  report their own seconds (`gap_fill_s`, `speck_removal_s`); the time estimate takes the measured
+  seconds back out of the speed it saves for the next run.
 
 ---
 
