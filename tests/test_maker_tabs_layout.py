@@ -108,7 +108,11 @@ def test_timelapse_has_headings_fitted_dropdowns_and_a_size_and_rate_row():
     assert t._blend_hint.text() == "i" and "stretch each star" in " ".join(tip.split())
     assert max(len(line) for line in tip.split("\n")) <= 46, "the tip wraps, it does not run off the window"
     assert t._blend_cb.parent() is t._quality_cb.parent()
-    assert t.minimumSizeHint().width() <= 548, "sharing a row must not make the tab wider than it was (548)"
+    # Judged against the Star Trail tab, which lives in the same window, not a Mac pixel count:
+    # Windows draws every control a little wider (the 548 here failed the v3.19 Windows build).
+    # The Timelapse tab must not be what makes the window wider.
+    assert t.minimumSizeHint().width() <= _star_panel(True).minimumSizeHint().width() + 10, \
+        "sharing a row must not make the Timelapse tab wider than its neighbour tab"
     assert t.minimumSizeHint().height() <= 780, "and one row less makes it shorter (was 823)"
     # the old line of explanation under Smoothing is gone: no wrapped grey note in the panel
     assert not [l for l in t.findChildren(QLabel) if l.text().startswith("Smooth blends")]
