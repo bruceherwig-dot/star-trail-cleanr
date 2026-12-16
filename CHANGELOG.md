@@ -2,6 +2,20 @@
 
 ---
 
+## v3.19-beta
+This release adds Gap Fill, finds many more stuck hot pixels, and tidies the Timelapse and Star Trail tabs.
+
+- **New: Gap Fill.** An optional box on the main page. It fills in the small gaps between stars in each cleaned frame, so star trails come out smooth and solid instead of dotted. It is off until you tick it.
+- **Improved: hot pixel and colored speck removal now looks at the whole run.** Before, each batch of frames was checked on its own and a stuck pixel could slip through in some batches. Now a map is built from photos spread across the whole run, and the specks are removed from every photo before Gap Fill. On our test sets this caught nearly all of the specks we had marked by hand. Slow stars and the pole star are left alone, so a bright star is not mistaken for a stuck pixel.
+- **Improved: the Star Trail tab uses the same whole-run speck finder.** Its "Remove hot pixels" box now catches the specks the old finder missed on bright skies.
+- **Improved: the Star Trail tab greys out steps your cleaning already did.** If you cleaned with hot pixel removal or Gap Fill, the matching boxes on the Star Trail tab are greyed out with a short note, so nothing is done twice. Cleans made before this version have no note, so nothing is greyed for them.
+- **Improved: the time estimate is more honest.** It now counts Gap Fill and hot pixel removal, and it saves what your computer actually measured for the next run, instead of a guess that could drift far too fast.
+- **New: Reset button on the main page.** It puts the page back to its starting state: empty folders, 20 frames, JPG, no boxes ticked. It never touches a file on disk.
+- **Improved: Timelapse and Star Trail tabs.** Clear headings, dropdowns sized to their contents, and a plain "your star trail is ready" state. Smoothing now sits beside Quality with a small blue "i" that explains it. While a movie or star trail builds, the progress bar carries the status text, so the window no longer grows and squeezes the picture over the controls.
+- **Improved: the mask message sits on the mask row.** "Select an input folder first" now appears next to the mask button you pressed.
+- **Fixed: tooltips could draw as a black bar on some Macs.** Tooltip colors are now set explicitly, and the two tips on the preview pictures were removed.
+- **Smoke tests:** 1,018 passing.
+
 ## v3.18-beta
 This release protects your original photos, shortens the wait at the finish screen when you clean only part of a folder, and makes several screens easier to read.
 
