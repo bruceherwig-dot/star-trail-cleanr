@@ -217,7 +217,7 @@ from PySide6.QtWidgets import (
     QLabel, QLineEdit, QPushButton, QComboBox, QProgressBar,
     QTextEdit, QFileDialog, QStackedWidget, QCheckBox, QFrame,
     QSpinBox, QTabWidget, QTextBrowser, QScrollArea, QMessageBox, QDialog, QSlider,
-    QGridLayout,
+    QGridLayout, QSizePolicy,
 )
 import queue
 from PySide6.QtCore import Qt, QThread, Signal, QSettings, QTimer, QProcess
@@ -8642,6 +8642,22 @@ def _make_preview_arrow(glyph, on_click):
     return b
 
 
+def _fit_combo(cb):
+    """Make a dropdown only as wide as its longest option needs (plus the arrow), instead
+    of stretching across the whole window for a short choice like ".mp4" or "2K"
+    (Bruce, 2026-12-15). The window's other controls and the labels do not move."""
+    cb.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+    cb.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+    return cb
+
+
+def _settings_heading(text):
+    """Small gray all-caps heading that groups a block of settings on the maker tabs."""
+    lbl = QLabel(text)
+    lbl.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {MUTED_TEXT}; padding-top: 6px;")
+    return lbl
+
+
 class TimelapsePanel(QWidget):
     """Timelapse Maker -- the Timelapse tab inside CreatorWindow (was its own
     dialog). Pick source (cleaned/original) / size / fps / format, see an
@@ -8731,7 +8747,28 @@ class TimelapsePanel(QWidget):
             _lf.setBold(True)
             _l.setFont(_lf)
             r.addWidget(_l)
-            r.addWidget(combo, 1)
+            r.addWidget(_fit_combo(combo))
+            r.addStretch(1)
+            lay.addLayout(r)
+
+        def _pair_row(text1, combo1, text2, combo2):
+            """Two short dropdowns on one line: the first with the usual label column,
+            the second with its own bold label right after it."""
+            r = QHBoxLayout()
+            _l = QLabel(text1)
+            _l.setFixedWidth(90)
+            _l.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            _lf = _l.font()
+            _lf.setBold(True)
+            _l.setFont(_lf)
+            r.addWidget(_l)
+            r.addWidget(_fit_combo(combo1))
+            r.addSpacing(10)
+            _l2 = QLabel(text2)
+            _l2.setFont(_lf)
+            r.addWidget(_l2)
+            r.addWidget(_fit_combo(combo2))
+            r.addStretch(1)
             lay.addLayout(r)
 
         # Source: the original, uncleaned frames (default when we have them) or the
@@ -8742,6 +8779,7 @@ class TimelapsePanel(QWidget):
         # The menu words spell out which is which ("Original uncleaned frames",
         # "Cleaned frames", Bruce 2026-12-13); the code only ever reads the hidden
         # tags "original" / "cleaned", so the words can change freely.
+        lay.addWidget(_settings_heading("FRAMES"))
         self._source_cb = QComboBox()
         self._source_cb.addItem("Cleaned frames", "cleaned")
         if original_folder and os.path.isdir(original_folder):
@@ -8772,6 +8810,7 @@ class TimelapsePanel(QWidget):
         # photo so far, so the trails draw themselves and the last frame is the
         # finished star trail. Suggested by Jon Bertsch, 2026-08-27, who noticed
         # the app already computes every intermediate stack during a run.
+        lay.addWidget(_settings_heading("TIMELAPSE SETTINGS"))
         self._style_cb = QComboBox()
         self._style_cb.addItem("Moving Stars (traditional timelapse)", "plain")
         self._style_cb.addItem("Building Trails (star accumulation)", "accumulate")
@@ -8794,7 +8833,6 @@ class TimelapsePanel(QWidget):
             self._size_cb.addItem(label, key)
         self._size_cb.setCurrentIndex(self._size_cb.findData("2k"))
         self._size_cb.setToolTip("The video's picture size.")
-        _row("Size", self._size_cb)
 
         # Quality (added 2026-11-24, a professional timelapse user asked for higher
         # bitrates to edit with). The number is in the menu so nobody has to guess
@@ -8812,13 +8850,12 @@ class TimelapsePanel(QWidget):
             "High and Maximum keep more detail for editing the video further,\n"
             "but make much bigger files. Facebook, YouTube and Instagram\n"
             "re-compress uploads, so the extra is lost there.")
-        _row("Quality", self._quality_cb)
-
         self._fps_cb = QComboBox()
         for v in (6, 12, 15, 24, 30, 60):
             self._fps_cb.addItem(f"{v} fps", v)
         self._fps_cb.setCurrentIndex(self._fps_cb.findData(24))  # default 24; _restore_choices overrides if saved
-        _row("Frame rate", self._fps_cb)
+        _pair_row("Size", self._size_cb, "Frame rate", self._fps_cb)
+        _row("Quality", self._quality_cb)
 
         # Smoothing: each movie frame is a Lighten (brightest-pixel) stack of
         # the last N frames -- smooths flicker at the cost of the stars
@@ -9693,6 +9730,16 @@ class StarTrailPanel(QWidget):
         self._ph.setFixedSize(_PREVIEW_W, _PREVIEW_H)
         self._ph.setStyleSheet("background: #141414; color: #dcdcdc; border-radius: 6px; "
                                "padding: 16px; font-size: 19px;")
+        # Said once a star trail exists. The run builds one on its own, and nothing on
+        # this tab used to say so: the big blue button read as "you still have to make
+        # one" (Bruce, 2026-12-15). Hidden until there is a build (see _refresh_builds).
+        self._ready_bar = QLabel("Your star trail is ready")
+        self._ready_bar.setAlignment(Qt.AlignCenter)
+        self._ready_bar.setStyleSheet(
+            "background: #e6f4ea; color: #1b6b34; font-weight: bold; font-size: 15px; "
+            "border-radius: 6px; padding: 6px;")
+        self._ready_bar.setVisible(False)
+        lay.addWidget(self._ready_bar)
         self._prev_btn = _make_preview_arrow("‹", lambda: self._step_build(+1))
         self._next_btn = _make_preview_arrow("›", lambda: self._step_build(-1))
         _prow = QHBoxLayout()
@@ -9717,6 +9764,24 @@ class StarTrailPanel(QWidget):
         self._hint_open.setAlignment(Qt.AlignCenter)
         self._hint_open.setStyleSheet(f"color: {MUTED_TEXT};")
         lay.addWidget(self._hint_open)
+        # The Open buttons sit right under the finished picture (hidden until a star
+        # trail exists), and the settings below make a DIFFERENT one.
+        self._open_img_btn = QPushButton("Open Star Trail Image")
+        self._open_img_btn.clicked.connect(self._open_star)
+        self._open_dir_btn = QPushButton("Open Saved Folder")
+        self._open_dir_btn.clicked.connect(self._open_folder)
+        self._open_row_w = QWidget()
+        _open_row = QHBoxLayout(self._open_row_w)
+        _open_row.setContentsMargins(0, 0, 0, 0)
+        _open_row.addStretch(1)
+        for b in (self._open_img_btn, self._open_dir_btn):
+            b.setFixedHeight(34)
+            b.setStyleSheet(_secondary_btn_css())
+            _open_row.addWidget(b)
+        _open_row.addStretch(1)
+        lay.addWidget(self._open_row_w)
+        self._diff_heading = _settings_heading("MAKE A DIFFERENT ONE")
+        lay.addWidget(self._diff_heading)
         self._builds = []
         self._build_idx = 0
         self._refresh_builds()
@@ -9730,20 +9795,32 @@ class StarTrailPanel(QWidget):
         _lab_font.setBold(True)
         _LABEL_W = max(112, QFontMetrics(_lab_font).horizontalAdvance("Smooth & Thicken") + 14)
 
-        def _row(text, w):
+        def _row(text, w, fit=False):
             """One settings line: a right-aligned label of fixed width, then its
             control. The fixed width is what makes every label in this panel end
             at the same place, so the controls line up in a column instead of
-            stepping in and out with the length of each word."""
+            stepping in and out with the length of each word. `fit` keeps a short
+            dropdown only as wide as its content, with the room left blank."""
             r = QHBoxLayout()
             _l = QLabel(text)
             _l.setFixedWidth(_LABEL_W)
             _l.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             _lf = _l.font(); _lf.setBold(True); _l.setFont(_lf)
             r.addWidget(_l)
-            r.addWidget(w, 1)
+            if fit:
+                r.addWidget(w)
+                r.addStretch(1)
+            else:
+                r.addWidget(w, 1)
             lay.addLayout(r)
             return _l
+
+        # Format is built here (not down with its old row) so it can share the Source
+        # row: two short dropdowns on one line, as the mockup Bruce chose (2026-12-15).
+        self._fmt_cb = QComboBox()
+        for _lab, _v in (("JPG", "jpg"), ("TIFF 8-bit", "tif8"),
+                         ("TIFF 16-bit", "tif16")):
+            self._fmt_cb.addItem(_lab, _v)
 
         # Source: cleaned frames (default) or the original, uncleaned frames --
         # the same choice the Timelapse tab offers, only shown when the original
@@ -9768,7 +9845,14 @@ class StarTrailPanel(QWidget):
                                  "Available after a cleaning run finishes.")
             if self._original:
                 self._src_cb.setCurrentIndex(self._src_cb.findData("original"))
-        _row("Source", self._src_cb)
+        _src_pair = QWidget()
+        _sp = QHBoxLayout(_src_pair); _sp.setContentsMargins(0, 0, 0, 0); _sp.setSpacing(10)
+        _sp.addWidget(_fit_combo(self._src_cb))
+        _fmt_lbl = QLabel("Format")
+        _ff = _fmt_lbl.font(); _ff.setBold(True); _fmt_lbl.setFont(_ff)
+        _sp.addWidget(_fmt_lbl)
+        _sp.addWidget(_fit_combo(self._fmt_cb))
+        _row("Source", _src_pair, fit=True)
 
         # Frame Range: leave out frames at the start and/or the end of the
         # sequence. Counts are what the person sees -- every shot found, the
@@ -9910,10 +9994,10 @@ class StarTrailPanel(QWidget):
         _smooth_w = QWidget()
         _sm = QHBoxLayout(_smooth_w); _sm.setContentsMargins(0, 0, 0, 0); _sm.setSpacing(10)
         # Let the dropdown shrink so the note fits inside the row's right edge.
-        self._size_cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self._size_cb.setMinimumContentsLength(8)
-        _sm.addWidget(self._size_cb, 1)
+        _fit_combo(self._size_cb)
+        _sm.addWidget(self._size_cb)
         _sm.addWidget(self._smooth_note)
+        _sm.addStretch(1)
         # Named "Smooth & Thicken" on screen (Bruce, 2026-11-21): the blur also makes the
         # trails wider, which "Trail Smoothing" did not say. Internal names are unchanged.
         _row("Smooth & Thicken", _smooth_w)
@@ -9944,11 +10028,6 @@ class StarTrailPanel(QWidget):
         # You may never go up: _sync_format_choices greys out any depth the
         # chosen frames cannot supply, because scaling 8-bit values into a 16-bit
         # file makes a much larger file holding exactly the same picture.
-        self._fmt_cb = QComboBox()
-        for _lab, _v in (("JPG", "jpg"), ("TIFF 8-bit", "tif8"),
-                         ("TIFF 16-bit", "tif16")):
-            self._fmt_cb.addItem(_lab, _v)
-        _row("Format", self._fmt_cb)
         # Whichever frames are selected decide what is on offer, and Cleaned and
         # Original can differ (JPEG originals cleaned out to TIFF, say), so this
         # is re-checked whenever the Source changes -- not just once at startup.
@@ -9984,19 +10063,7 @@ class StarTrailPanel(QWidget):
         self._build_btn.clicked.connect(self._toggle_build)
         lay.addWidget(self._build_btn)
 
-        _open_row = QHBoxLayout()
-        _open_row.addStretch(1)
-        self._open_img_btn = QPushButton("Open Star Trail Image")
-        self._open_img_btn.clicked.connect(self._open_star)
-        self._open_dir_btn = QPushButton("Open Saved Folder")
-        self._open_dir_btn.clicked.connect(self._open_folder)
-        for b in (self._open_img_btn, self._open_dir_btn):
-            b.setFixedHeight(34)
-            b.setStyleSheet(_secondary_btn_css())
-        _open_row.addWidget(self._open_img_btn)
-        _open_row.addWidget(self._open_dir_btn)
-        _open_row.addStretch(1)
-        lay.addLayout(_open_row)
+        self._sync_ready_state()
 
         # There was a line here telling people to stack their frames themselves
         # if they wanted more depth, because this tab only ever wrote a JPG. That
@@ -10383,6 +10450,7 @@ class StarTrailPanel(QWidget):
         if not self._builds:
             self._thumb.hide(); self._hint_open.hide(); self._name_lbl.hide()
             self._ph.show()
+            self._sync_ready_state()
             return
         self._ph.hide()
         self._star_path = self._builds[self._build_idx]
@@ -10390,6 +10458,7 @@ class StarTrailPanel(QWidget):
         if pm.isNull():
             self._thumb.hide(); self._hint_open.hide(); self._name_lbl.hide()
             self._ph.show()
+            self._sync_ready_state()
             return
         self._thumb.setPixmap(pm.scaled(_PREVIEW_W, _PREVIEW_H,
                                         Qt.KeepAspectRatio, Qt.SmoothTransformation))
@@ -10409,6 +10478,23 @@ class StarTrailPanel(QWidget):
             self._hint_open.show()
         self._prev_btn.setEnabled(self._build_idx < len(self._builds) - 1)
         self._next_btn.setEnabled(self._build_idx > 0)
+        self._sync_ready_state()
+
+    def _sync_ready_state(self):
+        """Show the "ready" bar, the Open buttons and the "make a different one" heading
+        only once a star trail exists, and name the build button to match ("Create
+        Another Star Trail" then). With none yet the tab reads as before: placeholder
+        picture, settings, "Create Star Trail". Safe to call before the controls exist
+        (the panel calls it while it is still being built) and while a build is running
+        (the button then says Stop and is left alone)."""
+        have = bool(getattr(self, "_builds", None)) and not self._ph.isVisibleTo(self)
+        for name in ("_ready_bar", "_open_row_w", "_diff_heading"):
+            w = getattr(self, name, None)
+            if w is not None:
+                w.setVisible(have)
+        btn = getattr(self, "_build_btn", None)
+        if btn is not None and btn.text() != "Stop":
+            btn.setText("Create Another Star Trail" if have else "Create Star Trail")
 
     def _step_build(self, delta):
         """Arrow click: +1 pages to an older build, -1 back toward the newest."""
@@ -10428,7 +10514,8 @@ class StarTrailPanel(QWidget):
         """
         if getattr(self, "_spin_timer", None) is not None:
             self._spin_timer.stop()          # stop the spinner/timer before final status
-        self._build_btn.setText("Create Star Trail")
+        self._build_btn.setText("Create Star Trail")   # leave "Stop"; the sync picks the final wording
+        self._sync_ready_state()
         self._build_btn.setEnabled(True)
         for w in (self._hotpix_chk, self._mode_normal, self._mode_comet, self._mode_taper,
                   self._len_cb,
