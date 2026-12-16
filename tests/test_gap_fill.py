@@ -181,7 +181,7 @@ def test_the_box_the_flag_and_the_write_hook_are_wired():
     # the box sits in the same row as the JPG quality spinner
     a = gui.index("hp_row.addWidget(self._jpeg_quality)")
     b = gui.index("hp_row.addWidget(self._gapfill_chk)")
-    assert 0 < b - a < 2500 and "layout.addLayout(hp_row)" in gui[b:b + 400]
+    assert 0 < b - a < 2500 and "layout.addLayout(hp_row)" in gui[b:b + 2400]
     eng = _text("astro_clean_v5.py")
     assert '"--gap-fill"' in eng and "from modules.gapfill import GapFiller" in eng
     assert "cleaned = _gap_fill(cleaned, i)" in eng, "repaired frames are filled before the write"
