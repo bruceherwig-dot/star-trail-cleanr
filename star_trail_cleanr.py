@@ -354,6 +354,10 @@ _EST_SEC_PER_MP = {
 # up-front estimate when the box is ticked, and taken back out of the speed saved for the
 # next run, so a plain run after a Gap Fill run is not estimated too slow.
 _GAP_FILL_SEC_PER_MP = 0.18
+# Hot-pixel removal's cost, same scale (measured 2026-12-16: 10.1 s per batch of 20 frames of
+# 20 MP, about 0.5 s a frame, plus a whole-run check of 17.1 s once per run, spread over the
+# frames: about 0.08 s a frame on a 222-frame run).
+_SPECKS_SEC_PER_MP = 0.031
 _EST_SEC_PER_MP_DEFAULT = 0.22   # unknown format -> overall median of the above
 
 
@@ -1570,7 +1574,8 @@ class CleanerWorker(QThread):
 
     def __init__(self, folder, output_folder, frame_limit, mask_path=None,
                  output_format="jpg", jpeg_quality=85, frame_start=0, frame_end=0,
-                 max_batch=20, mem_note="", twin_prefer="raw", trim_end=0, gap_fill=False):
+                 max_batch=20, mem_note="", twin_prefer="raw", trim_end=0, gap_fill=False,
+                 remove_specks=False):
         """Capture the run's settings; the actual work happens in run().
 
         Inputs:
@@ -1608,6 +1613,9 @@ class CleanerWorker(QThread):
         # Gap Fill (the Main page box): the engine folds the in-between steps of the star
         # motion into each frame as it writes it (modules/gapfill.py, --gap-fill).
         self.gap_fill = bool(gap_fill)
+        # Hot pixels and colored specks removed from every photo before Gap Fill and before
+        # it is written (modules/frame_specks.py, --remove-specks).
+        self.remove_specks = bool(remove_specks)
         # "raw" or "nonraw": when a frame exists as both a RAW and a JPG/TIFF,
         # which to process. Chosen by the user in _validate's one-time prompt;
         # passed through to each worker subprocess so both sides dedup alike.
@@ -2112,6 +2120,17 @@ class CleanerWorker(QThread):
             if self.mask_path:
                 _cleanup_hot_map()
 
+            # The whole-run speck map (Remove hot pixels box): batch 1 builds it from photos
+            # spread across the run, every later batch reads it. Cleared first so a different
+            # set of photos in the same output folder can never inherit an old one.
+            speck_map_file = workspace_path(output_folder, "speck_map.png")
+            if getattr(self, "remove_specks", False):
+                try:
+                    if os.path.isfile(speck_map_file):
+                        os.remove(speck_map_file)
+                except OSError:
+                    pass
+
             def _add_log(line):
                 """Emit one line to the GUI's Star Log via the status signal."""
                 self.status.emit(line)
@@ -2159,6 +2178,8 @@ class CleanerWorker(QThread):
             # Gap Fill's cost, on the same machine scale as the rest.
             _gap_fill_spf = (_GAP_FILL_SEC_PER_MP * megapixels * machine_factor
                              if getattr(self, "gap_fill", False) else 0.0)
+            _gap_fill_spf += (_SPECKS_SEC_PER_MP * megapixels * machine_factor
+                              if getattr(self, "remove_specks", False) else 0.0)
             seeded_sec_per_frame += _gap_fill_spf
 
             est_processing_start_t = None   # set when first frame tick fires
@@ -2311,6 +2332,9 @@ class CleanerWorker(QThread):
                             "--jpeg-quality", str(self.jpeg_quality)])
                 if self.gap_fill:
                     cmd.append("--gap-fill")
+                if self.remove_specks:
+                    cmd.append("--remove-specks")
+                    cmd.extend(["--speck-map", speck_map_file])
                 cmd.extend(["--twin-prefer", self.twin_prefer])
                 cmd.extend(["--expected-width", str(dominant[0]),
                             "--expected-height", str(dominant[1])])
@@ -5305,6 +5329,23 @@ class MainWindow(QMainWindow):
             "are written already gap-filled, so keep this off if you want them plain.\n"
             "Adds about 3 to 4 seconds per photo.")
         hp_row.addWidget(self._gapfill_chk)
+        hp_row.addSpacing(18)
+
+        # Hot pixels and colored specks (2026-12-16). Removed from every photo BEFORE Gap
+        # Fill, because Gap Fill follows the stars and would drag a stuck pixel along into a
+        # dash (measured: specks still bright in the star trail doubled). The engine finds
+        # them once per batch and replaces them with real nearby sky (--remove-specks).
+        self._specks_chk = QCheckBox("Remove hot pixels (takes longer to render)")
+        self._specks_chk.setFont(step_font)
+        self._specks_chk.setChecked(SETTINGS.value("remove_specks", False, type=bool))
+        self._specks_chk.toggled.connect(lambda v: SETTINGS.setValue("remove_specks", bool(v)))
+        self._specks_chk.setToolTip(
+            "Removes hot pixels and colored specks from the sky in every cleaned photo.\n"
+            "Stuck sensor pixels sit on the same spot in every photo while the stars drift\n"
+            "past, so they show up as dots in the star trail. With Gap Fill on they would\n"
+            "also be stretched into little dashes, so they are removed first.\n"
+            "Your original photos are not changed.")
+        hp_row.addWidget(self._specks_chk)
         hp_row.addStretch(1)
 
         self._format_combo.currentTextChanged.connect(self._on_format_changed)
@@ -7044,7 +7085,8 @@ class MainWindow(QMainWindow):
             max_batch=getattr(self, "_max_batch", 20),
             mem_note=getattr(self, "_mem_note", ""),
             twin_prefer=getattr(self, "_twin_prefer", "raw"),
-            gap_fill=self._gapfill_chk.isChecked())
+            gap_fill=self._gapfill_chk.isChecked(),
+            remove_specks=self._specks_chk.isChecked())
         self.worker.progress.connect(self._on_progress)
         self.worker.status.connect(self._on_status)
         self.worker.batch_info.connect(self._on_batch_info)

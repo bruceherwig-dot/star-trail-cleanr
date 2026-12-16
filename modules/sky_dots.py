@@ -705,42 +705,19 @@ def _fill_specks(big, mask):
     return out, (n - 1), lifted
 
 
-def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
-                  run_map=None):
-    """Remove sky hot pixels / colored specks and return a cleaned stack.
+def find_speck_map(paths, read_frame, big, fg_mask, run_map=None):
+    """Find the sky specks and return the map of pixels to paint (0/255, uint8).
 
-    Args:
-        cleaned_dir: folder of cleaned frames.
-        names: the frame filenames to stack, IN THE SAME ORDER the trail used
-            (comet mode is order-dependent, so the caller passes the comet order).
-        big: the finished stack (BGR, 8-bit or 16-bit). Specks are found on an 8-bit
-            view of it and painted out on the picture itself, at its own depth. Whatever the caller built (plain or comet)
-            is what comes back, dots gone; nothing is re-stacked.
-        fg_mask: grayscale foreground mask (HxW uint8) or None.
-        read_frame: callable(path) -> BGR uint8 image (robust reader from caller).
-        comet_tail: accepted and ignored. It used to drive a comet-faded re-stack;
-            since the fill happens on the finished stack, the caller's comet fade
-            is preserved automatically and there is nothing to reproduce. Kept in
-            the signature so the existing callsite keeps working.
-        run_map: the run's accumulated stuck-pixel map (HxW uint8) or None. Built
-            during the clean, one 20-frame batch at a time, so it sees defects a
-            40-frame sample of the whole night can miss. None when the run did not
-            write one -- it is only built when a foreground mask exists.
-
-    Returns:
-        cleaned stack (same depth as `big`) -- the caller's own stack with the specks painted
-        out.
-
-    Raises:
-        SkyDotsBail: the foreground guard tripped; caller falls back to plain.
-    """
-    import os
+    This is the finding half of remove_specks, split out so the cleaning engine can
+    find specks in a batch of frames it already holds in memory (`paths` can then be
+    plain frame numbers and `read_frame` a lookup). `big` is the plain lighten-max
+    stack of those frames. Raises SkyDotsBail when the specks clump into a solid
+    shape. Prints its progress lines like remove_specks does."""
     H, W = big.shape[:2]
     # Every threshold in this module is on the 0-255 scale, and the frames are read at
     # 8 bits. A 16-bit stack is therefore JUDGED as the same picture at 8 bits (the
     # conversion the app uses to save 8-bit) and PAINTED at 16.
     view = as_8bit(big)
-    paths = [os.path.join(cleaned_dir, n) for n in names]
 
     print("  finding hot pixels and colored specks...", flush=True)
     # How many frames may be held at once. Each is H x W x 3 bytes, and a 30
@@ -808,6 +785,42 @@ def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
     allmap = cv2.dilate(allmap, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
     allmap = _drop_oversize(allmap)
     allmap = _drop_not_brighter(view, allmap)
+    return allmap
+
+
+def remove_specks(cleaned_dir, names, big, fg_mask, read_frame, comet_tail=0,
+                  run_map=None):
+    """Remove sky hot pixels / colored specks and return a cleaned stack.
+
+    Args:
+        cleaned_dir: folder of cleaned frames.
+        names: the frame filenames to stack, IN THE SAME ORDER the trail used
+            (comet mode is order-dependent, so the caller passes the comet order).
+        big: the finished stack (BGR, 8-bit or 16-bit). Specks are found on an 8-bit
+            view of it and painted out on the picture itself, at its own depth. Whatever the caller built (plain or comet)
+            is what comes back, dots gone; nothing is re-stacked.
+        fg_mask: grayscale foreground mask (HxW uint8) or None.
+        read_frame: callable(path) -> BGR uint8 image (robust reader from caller).
+        comet_tail: accepted and ignored. It used to drive a comet-faded re-stack;
+            since the fill happens on the finished stack, the caller's comet fade
+            is preserved automatically and there is nothing to reproduce. Kept in
+            the signature so the existing callsite keeps working.
+        run_map: the run's accumulated stuck-pixel map (HxW uint8) or None. Built
+            during the clean, one 20-frame batch at a time, so it sees defects a
+            40-frame sample of the whole night can miss. None when the run did not
+            write one -- it is only built when a foreground mask exists.
+
+    Returns:
+        cleaned stack (same depth as `big`) -- the caller's own stack with the specks painted
+        out.
+
+    Raises:
+        SkyDotsBail: the foreground guard tripped; caller falls back to plain.
+    """
+    import os
+    paths = [os.path.join(cleaned_dir, n) for n in names]
+    allmap = find_speck_map(paths, read_frame, big, fg_mask, run_map)
+    H, W = big.shape[:2]
     with step_timer.step("dots.fill"):
         out, n_specks, n_lifted = _fill_specks(big, allmap)
     print(f"  removing {n_specks} specks ({n_lifted} needed lifting to sky level)",

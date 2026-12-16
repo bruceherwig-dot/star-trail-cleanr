@@ -58,6 +58,25 @@ Everything follows from that:
      so stars are short dashes. Because it happens before the write, the star trail
      and video stacked from the cleaned frames come out filled with no extra pass.
      Never stops a run: on any problem the frame is written as it was.
+   - *Hot pixels* (optional, the "Remove hot pixels" box, `--remove-specks`,
+     `modules/frame_specks.py`): runs right after the ground stuck-pixel step and
+     BEFORE Gap Fill, because Gap Fill follows the stars and would drag a stuck
+     pixel into a dash. A pixel that stands well above the median of its own 7x7
+     neighbourhood, judged against that photo's noise, in 80% of the photos at the
+     same spot is a sensor defect (a star passes through a pixel once). Two looks:
+     the batch's own 20 photos, and a whole-run map built once per run from ~30
+     photos spread across the night (`--speck-map`, `workspace/speck_map.png`,
+     cleared by the GUI at run start, built by whichever batch finds none). The whole-run look
+     matters on slow skies (stars moving a fraction of a pixel a photo), where 20
+     consecutive photos cannot tell a star from a stuck pixel and the batch look
+     abstains. Shapes too big for a defect, the ground, and spots where a star would
+     barely move over the span are left alone. Every marked pixel is replaced in every
+     photo with a real sky pixel copied from 3 to 6 px away (keeps the grain, so the
+     lighten-max stack has no dark holes; see the August 2026 note in
+     `modules/sky_dots.py`). It does NOT use the engine's own stuck-pixel map (0 specks
+     on a bright-sky set) nor the Star Trail tab's stack-based finder
+     (`sky_dots.find_speck_map`: 48 of 167 there, because its candidates come from the
+     finished stack with fixed brightness cutoffs). Never stops a run.
    - Write cleaned copies. **Originals are never modified.**
 4. **Build the extras** (`make_share_clip.py`, `modules/share_stacker.py`)
    The star trail stack, the before/after video, the timelapse.

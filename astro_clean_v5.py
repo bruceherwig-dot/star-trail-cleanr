@@ -481,6 +481,18 @@ def load_frame_files(frame_dir: Path, start: int, batch: int,
     return _filter_by_resolution(sliced, expected_width, expected_height)
 
 
+def list_sequence_files(frame_dir: Path, prefer_raw: bool = True, ordered_files=None):
+    """Every frame of the whole run, in run order: the GUI's manifest verbatim when given,
+    else the sorted, de-twinned folder listing (same rule as the batch plan)."""
+    if ordered_files is not None:
+        return [Path(p) for p in ordered_files]
+    all_sorted = sorted((p for p in frame_dir.iterdir() if p.suffix.lower() in IMAGE_EXTS),
+                        key=natural_key)
+    # Drop twins on the FULL list before slicing/indexing, so frame numbers
+    # match the GUI's batch plan (which dedups identically, same preference, up front).
+    return dedupe_frames(all_sorted, prefer_raw=prefer_raw)
+
+
 def load_with_neighbors(frame_dir: Path, start: int, batch: int,
                         expected_width: int = None,
                         expected_height: int = None,
@@ -496,14 +508,7 @@ def load_with_neighbors(frame_dir: Path, start: int, batch: int,
     canonical de-duped, capture-time-ordered list and is used verbatim, so the
     worker never re-derives order and the two sides cannot disagree.
     """
-    if ordered_files is not None:
-        all_sorted = [Path(p) for p in ordered_files]
-    else:
-        all_sorted = sorted((p for p in frame_dir.iterdir() if p.suffix.lower() in IMAGE_EXTS),
-                            key=natural_key)
-        # Drop twins on the FULL list before slicing/indexing, so frame numbers
-        # match the GUI's batch plan (which dedups identically, same preference, up front).
-        all_sorted = dedupe_frames(all_sorted, prefer_raw=prefer_raw)
+    all_sorted = list_sequence_files(frame_dir, prefer_raw, ordered_files)
     total = len(all_sorted)
 
     end = start + batch if batch > 0 else total
@@ -967,6 +972,13 @@ def main():
                              "cleaned frame just before it is written, so stars are short dashes "
                              "and a stack of the frames has no gaps (modules/gapfill.py). Off by "
                              "default; takes about 3-4 s a frame.")
+    parser.add_argument("--remove-specks", action="store_true",
+                        help="Remove sky hot pixels and colored specks from every photo "
+                             "before Gap Fill and before it is written")
+    parser.add_argument("--speck-map", type=str, default=None,
+                        help="Path of the whole-run hot-pixel speck map (read if it exists, built "
+                             "from photos spread across the run and saved if not); used with "
+                             "--remove-specks")
     parser.add_argument("--skip-boundary", type=int, default=0,
                         help="Skip first/last N frames from output (default 0)")
     parser.add_argument("--hot-pixel-map", type=str, default=None,
@@ -1940,6 +1952,63 @@ def main():
         if _repainted:
             step_timer.add("hotpix.repaint", time.perf_counter() - _tr)
     _hotpix_s = time.perf_counter() - _thot
+
+    # Sky hot pixels and colored specks, removed from every photo BEFORE Gap Fill (which
+    # would otherwise drag each one along with the stars into a dash). Found once per batch
+    # on the batch's own photos, then replaced in all of them (modules/frame_specks.py).
+    if args.remove_specks:
+        from modules.frame_specks import SpeckFixer
+        _tsp = time.perf_counter()
+        _fixer = SpeckFixer()
+        _run_map = None
+        if args.speck_map:
+            # The whole-run map: photos spread across the night, so even a slow sky (stars
+            # moving a fraction of a pixel a photo) cannot hide a stuck pixel. Built once, by
+            # whichever batch finds no saved map, and read by every batch after it.
+            if os.path.isfile(args.speck_map):
+                _m = robust_imread(args.speck_map, cv2.IMREAD_GRAYSCALE)
+                if _m is not None and _m.shape[:2] == frames_all[0].shape[:2]:
+                    _run_map = _m > 0
+            else:
+                from modules.frame_specks import build_sequence_map
+                _seq_files = list_sequence_files(
+                    input_dir, prefer_raw=(args.twin_prefer == "raw"), ordered_files=_ordered)
+                _hw = frames_all[0].shape[:2]
+
+                def _read8(_i):
+                    _im = robust_imread(str(_seq_files[_i]), cv2.IMREAD_UNCHANGED)
+                    if _im is None or _im.shape[:2] != _hw:
+                        return None
+                    if _im.dtype == np.uint16:
+                        _im = (_im >> 8).astype(np.uint8)
+                    elif _im.dtype != np.uint8:
+                        return None
+                    if _im.ndim == 2:
+                        _im = cv2.cvtColor(_im, cv2.COLOR_GRAY2BGR)
+                    return _im[:, :, :3]
+                print("  Looking for hot pixels across the whole run...", flush=True)
+                _seq_notes = []
+                with step_timer.step("frame_specks.run_map"):
+                    _run_map = build_sequence_map(_read8, len(_seq_files), fg_mask, _seq_notes)
+                if _run_map is not None:
+                    print(f"  Whole-run hot pixel check: {int(_run_map.sum())} pixels marked", flush=True)
+                else:
+                    print("  Whole-run hot pixel check: nothing marked ("
+                          + ("; ".join(dict.fromkeys(_seq_notes)) or "none found") + ")", flush=True)
+                # Saved even when empty, so the batches after this one do not repeat the search.
+                try:
+                    robust_imwrite(args.speck_map, ((_run_map if _run_map is not None
+                                                     else np.zeros(_hw, bool)).astype(np.uint8) * 255))
+                except Exception:
+                    pass
+        if _fixer.find(frames_8bit_all, fg_mask, _run_map):
+            for _k in range(len(frames_all)):
+                _fixer.apply(frames_all[_k])
+                if is_16bit:
+                    _fixer.apply(frames_8bit_all[_k])
+            step_timer.count("frame_specks.apply", "frames", len(frames_all))
+        step_timer.add("frame_specks.total", time.perf_counter() - _tsp)
+        print("  " + _fixer.summary(), flush=True)
 
     # Resolution scaling for min_area filter.
     # The min-area threshold (smallest detection kept) is calibrated for a
