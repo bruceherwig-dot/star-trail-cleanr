@@ -130,6 +130,6 @@ def test_growing_trail_saves_one_stacked_picture_per_frame():
 
 def test_the_growing_trail_checkbox_is_wired():
     src = _text("star_trail_cleanr.py")
-    assert 'QCheckBox("Growing trail (image sequence)")' in src
+    assert 'QCheckBox("Growing trail (image sequence for a time-lapse)")' in src
     assert '"--save-accumulation"' in src and 'QCheckBox("Each frame")' in src
     assert "self._saveframes_chk.toggled.connect(self._frames_kinds_w.setVisible)" in src
