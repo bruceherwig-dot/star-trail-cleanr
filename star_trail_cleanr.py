@@ -424,7 +424,8 @@ THEME = {
         "disabled_btn":   "#999",
         "disabled_hover": "#888",
         "secondary_btn":  "#666",
-        "window_bg":      "",        # empty = let Qt use system default
+        "window_bg":      "#ffffff", # white on every machine (was the system's own gray, which
+                                     # looked different on Mac and Windows; Bruce 2026-12-17)
         "success_text":   "#2a7a2a",
     },
     "dark": {
@@ -577,6 +578,10 @@ def _apply_theme():
         pal.setColor(QPalette.Disabled, QPalette.ButtonText, QColor("#6a6f78"))
         pal.setColor(QPalette.Disabled, QPalette.WindowText, QColor("#6a6f78"))
         pal.setColor(QPalette.Disabled, QPalette.Text,       QColor("#6a6f78"))
+    else:
+        # Light mode: a white window on Mac and Windows alike. Left to the system, Windows
+        # showed its own warm gray (Windows Classic look) and the Mac a different light gray.
+        pal.setColor(QPalette.Window, QColor("#ffffff"))
     app.setPalette(pal)
     # Tooltips get their colours stated outright in BOTH modes. In light mode the palette above
     # is the system's, and on one Mac the tip window came up dark while its text stayed dark:
