@@ -2057,6 +2057,9 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
             raise SystemExit(f"FRAMES_FOLDER_PROTECTED: {folder} ({what} cannot be the folder "
                              f"that holds your own photos)")
 
+    if gap_fill and match_cleaned:
+        raise SystemExit("GAP_FILL_NEEDS_CLEANED_FRAMES: Gap Fill works on the cleaned frames, "
+                         "not on uncleaned originals")
     base = find_workspace(cleaned_dir) or cleaned_dir
     dest = None
     if save_frames_dir:

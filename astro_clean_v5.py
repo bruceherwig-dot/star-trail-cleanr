@@ -350,7 +350,8 @@ def _capture_unreadable_file_to_sentry(fp, diag):
             scope.set_tag("file_extension", fp.suffix.lower() or "(none)")
             scope.set_tag("os", _plat.system())
             scope.set_tag("os_release", _plat.release())
-            scope.set_extra("file_path", str(fp))
+            # File NAME only, never the folder path: a path usually holds the person's own
+            # name, and the consent text promises no personal info.
             scope.set_extra("file_name", fp.name)
             scope.set_extra("file_size_bytes", size_bytes)
             scope.set_extra("file_mtime", mtime)

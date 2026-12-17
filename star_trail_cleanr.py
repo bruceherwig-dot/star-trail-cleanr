@@ -2703,6 +2703,17 @@ class CleanerWorker(QThread):
                 self.step_progress.emit(2, this_batch, this_batch, start + this_batch, total)
                 _add_log(f"Batch {i+1}/{n_batches} complete ({fmt_hms(time.time() - t0)} elapsed)")
 
+            if self._graceful_stop_requested:
+                # Stop was chosen at an unreadable photo in the LAST batch. The check at the top of
+                # the loop only runs when another batch starts, so without this the run would be
+                # reported as complete.
+                _log_est("graceful_stop", len(starts), None, None, None, None,
+                         force=True, note=f"skipped_count={self._run_skip_count}")
+                self.done.emit(
+                    f"Run stopped after {self._run_skip_count} unreadable "
+                    f"file(s). Cleaned {len(starts)} of {n_batches} batch(es)."
+                )
+                return
             self.progress.emit(100, 100, "")
             _log_est("run_complete", None, None, None, 100, 0, force=True,
                      note=f"actual_total={round(time.time()-t0,2)}")
@@ -10274,7 +10285,8 @@ class StarTrailPanel(QWidget):
         # also saved into a folder (gap-filled when Gap Fill is ticked, otherwise plain copies).
         # The folder row shows only when Save frames is ticked; it defaults to a folder inside
         # the cleaned folder, which every "Open Cleaned Folder" button already opens.
-        self._gapfill_chk = QCheckBox("Gap Fill *")
+        self._gapfill_text = "Gap Fill *"
+        self._gapfill_chk = QCheckBox(self._gapfill_text)
         self._gapfill_chk.setToolTip(
             "Closes the gaps between the stars, so each star is a short dash instead of a\n"
             "dot and the trails stack solid. The star trail is built from gap-filled copies\n"
@@ -10381,6 +10393,15 @@ class StarTrailPanel(QWidget):
         else:
             self._hotpix_chk.setText(self._hotpix_text)
         self._hotpix_chk.setEnabled(not specks_done)
+        # Gap Fill follows the stars best on frames with the trails already removed, so it is
+        # only offered on the cleaned frames (on uncleaned originals it would also stack every
+        # original, not just the ones that were cleaned).
+        if not on_cleaned:
+            self._gapfill_chk.setChecked(False)
+            self._gapfill_chk.setText("Gap Fill works on cleaned frames")
+        else:
+            self._gapfill_chk.setText(self._gapfill_text)
+        self._gapfill_chk.setEnabled(on_cleaned)
         gap_done = bool((on_cleaned and note.get("gap_fill")) or self._gapfill_chk.isChecked())
         if gap_done:
             if self._smooth_prev_idx is None:
