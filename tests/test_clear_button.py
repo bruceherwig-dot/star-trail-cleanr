@@ -40,8 +40,6 @@ def test_clear_empties_the_main_page_and_touches_no_files():
             time.sleep(0.05)
         w._frame_limit.setCurrentText("10")
         w._jpeg_quality.setValue(80)
-        w._gapfill_chk.setChecked(True)
-        w._specks_chk.setChecked(True)
         assert w._output_input.text()
         w._mask_msg.setText("x")
         w._clear_btn.click()
@@ -49,7 +47,6 @@ def test_clear_empties_the_main_page_and_touches_no_files():
         assert w._folder_input.text() == "" and w._output_input.text() == ""
         assert w._frame_limit.currentText() == "20", "the starting value a fresh launch shows"
         assert w._format_combo.currentText() == "JPG" and w._jpeg_quality.value() == 95
-        assert not w._gapfill_chk.isChecked() and not w._specks_chk.isChecked()
         assert w._mask_status.text() == "No mask" and w._mask_path is None
         assert w._frame_count_label.text() == ""
         assert S.SETTINGS.value("last_input_dir", "") == ""

@@ -810,6 +810,116 @@ def make_share_clip(original_dir, cleaned_dir=None, out_path=None,
     return out_path
 
 
+def _all_frames(folder):
+    """Every shot in `folder` (one file per shot), with NO test-shot skip: saved frames are
+    everything the person has, unlike the stack, which skips the first and last 3."""
+    return dedupe_frames(
+        _drop_older_twins(folder, [f for f in os.listdir(folder)
+                                   if is_image_name(f)
+                                   and os.path.isfile(os.path.join(folder, f))]),
+        prefer_raw=False)
+
+
+def _frames_already_in(folder):
+    """True when `folder` already holds image files (so saving into it would mix or replace)."""
+    try:
+        return any(is_image_name(f) and os.path.isfile(os.path.join(folder, f))
+                   for f in os.listdir(folder))
+    except OSError:
+        return False
+
+
+def save_plain_frames(src_dir, out_dir):
+    """Copy every frame of `src_dir` into `out_dir` unchanged (Save frames to a folder,
+    with Gap Fill off). Never touches `src_dir`. Returns how many were copied."""
+    import shutil
+    names = _all_frames(src_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    for i, nm in enumerate(names):
+        shutil.copy2(os.path.join(src_dir, nm), os.path.join(out_dir, nm))
+        print(f"  Saving frames: {i + 1}/{len(names)}", flush=True)
+    print(f"  Saving frames: saved {len(names)} frames to {out_dir}", flush=True)
+    return len(names)
+
+
+def save_accumulation(frames_dir, out_dir, jpeg_quality=95):
+    """Save the growing trail: picture N is frames 1 to N lighten-stacked, one file per frame
+    (like StarStax saving each step). Same names and file type as the frames. Reads the frames
+    one at a time and never changes them. Returns how many pictures were written."""
+    names = _all_frames(frames_dir)
+    os.makedirs(out_dir, exist_ok=True)
+    acc = None
+    done = 0
+    for i, nm in enumerate(names):
+        im = _to_bgr(robust_imread(os.path.join(frames_dir, nm), cv2.IMREAD_UNCHANGED))
+        if im is None:
+            continue
+        if acc is None:
+            acc = im.copy()
+        else:
+            if im.shape != acc.shape:
+                continue
+            im, acc = _match_depth(im, acc)
+            np.maximum(acc, im, out=acc)
+        ext = os.path.splitext(nm)[1].lower()
+        params = [cv2.IMWRITE_JPEG_QUALITY, int(jpeg_quality)] if ext in (".jpg", ".jpeg") else None
+        if robust_imwrite(os.path.join(out_dir, nm), acc, params):
+            done += 1
+        print(f"  Growing trail: {i + 1}/{len(names)}", flush=True)
+    print(f"  Growing trail: saved {done} pictures to {out_dir}", flush=True)
+    return done
+
+
+def make_gapfilled_frames(cleaned_dir, out_dir, foreground=None, jpeg_quality=95):
+    """Gap Fill the CLEANED frames and save each as its own file in `out_dir` (a folder
+    the person picked). The cleaned frames are never changed. The star step is sampled on
+    pairs spread across the run first (modules.gapfill.sample_step), so every frame gets the
+    same number of in-between copies. Motion is tracked on the cleaned neighbours, which
+    are free of the trails that confuse the tracker (stelle-100, 2026-12-16)."""
+    from modules.gapfill import GapFiller, sample_step
+    names = _all_frames(cleaned_dir)
+    if len(names) < 2:
+        print("  Gap Fill: needs at least two cleaned frames", flush=True)
+        return 0
+    os.makedirs(out_dir, exist_ok=True)
+
+    def load(i):
+        if not 0 <= i < len(names):
+            return None
+        return _to_bgr(robust_imread(os.path.join(cleaned_dir, names[i]), cv2.IMREAD_UNCHANGED))
+
+    first = load(0)
+    ground = None
+    if foreground and os.path.exists(foreground):
+        m = robust_imread(foreground, cv2.IMREAD_GRAYSCALE)
+        if m is not None and m.shape[:2] == first.shape[:2]:
+            ground = m > 0
+    step = sample_step(len(names), load)
+    print(f"  Gap Fill: star step {step if step is None else round(step, 2)} px "
+          f"(sampled across the run)", flush=True)
+    gf = GapFiller(available_bytes=_available_bytes, locked_step=step)
+    done = 0
+    prev = None
+    for i, nm in enumerate(names):
+        cur = load(i)
+        nxt = load(i + 1)
+        if cur is None:
+            continue
+        ra, rb = (cur, nxt) if nxt is not None else (prev, cur)
+        out = gf.fill(cur, ra, rb, ground) if ra is not None else cur
+        dst = os.path.join(out_dir, nm)
+        ext = os.path.splitext(nm)[1].lower()
+        params = [cv2.IMWRITE_JPEG_QUALITY, int(jpeg_quality)] if ext in (".jpg", ".jpeg") else None
+        if robust_imwrite(dst, out, params):
+            done += 1
+        prev = cur
+        print(f"  Gap Fill: {i + 1}/{len(names)}", flush=True)
+    for why in gf.notes:
+        print(f"  NOTE: some frames were left as they were: {why}", flush=True)
+    print(f"  Gap Fill: saved {done} of {len(names)} frames to {out_dir}", flush=True)
+    return done
+
+
 def make_red_trail_map(original_dir, out_path=None, masks_dir=None,
                        foreground_mask=None):
     """OUTPUT 3 — the RED TRAIL MAP (dev-only in the app, `--red-map`).
@@ -1648,11 +1758,11 @@ def _print_hotpix_times(n_frames):
             flush=True)
 
 
-def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
+def _make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
                     thicken_px=0, remove_hotpix=False, reverse=False,
                     match_cleaned=None, out_format="jpg",
                     trim_start=0, trim_end=0, brightness_stops=0.0, taper=0.0,
-                    smooth_px=0):
+                    smooth_px=0, workspace_from=None):
     """OUTPUT 1 — the quick-and-dirty full-resolution STAR TRAIL (`--star-trail`).
 
     `smooth_px`: Trail Smoothing, 0 (off) to 5. Every frame is softened with a round
@@ -1725,7 +1835,7 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
             # Its own import name: later branches of this function import
             # robust_imread locally, which makes the bare name unusable up here.
             from modules.io_safe import robust_imread as _read_mask
-            _ws_s = find_workspace(cleaned_dir)
+            _ws_s = find_workspace(workspace_from or cleaned_dir)
             if _ws_s:
                 _fgp_s = os.path.join(_ws_s, "foreground_mask.png")
                 if os.path.isfile(_fgp_s):
@@ -1800,7 +1910,7 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
                 names = _list_frames(cleaned_dir)
             fg = None
             run_map = None
-            ws = find_workspace(cleaned_dir)
+            ws = find_workspace(workspace_from or cleaned_dir)
             if ws:
                 fgp = os.path.join(ws, "foreground_mask.png")
                 if os.path.isfile(fgp):
@@ -1852,7 +1962,7 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
         try:
             from modules.workspace import find_workspace
             from modules.io_safe import robust_imread
-            _ws = find_workspace(cleaned_dir)
+            _ws = find_workspace(workspace_from or cleaned_dir)
             if _ws:
                 _fgp = os.path.join(_ws, "foreground_mask.png")
                 if os.path.isfile(_fgp):
@@ -1899,9 +2009,87 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
 #   (no flag)     -> make_share_clip    (the video; needs --original)
 # ════════════════════════════════════════════════════════════════════════════
 
+def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
+                    thicken_px=0, remove_hotpix=False, reverse=False,
+                    match_cleaned=None, out_format="jpg",
+                    trim_start=0, trim_end=0, brightness_stops=0.0, taper=0.0,
+                    smooth_px=0, gap_fill=False, save_frames_dir=None,
+                    overwrite_frames=False, save_accumulation_dir=None):
+    """make_star_trail with the Star Trail tab's frame options, which are independent:
+
+    `gap_fill`: the star trail is stacked from gap-filled copies of the frames (the gaps
+    between the stars closed, see modules/gapfill.py), so the trails come out solid.
+    `save_frames_dir`: the frames are also saved into that folder, as made by the options
+    above (gap-filled when `gap_fill` is on, otherwise plain copies). Hot-pixel removal
+    works on the star trail picture only, not on the saved frames.
+
+    With Gap Fill on and no folder, the gap-filled frames go into a scratch folder that is
+    removed afterwards. The cleaned (or original) frames are never changed. A folder that
+    already holds frames is refused unless `overwrite_frames` (the app asks first)."""
+    if stack is not None or not (gap_fill or save_frames_dir or save_accumulation_dir):
+        return _make_star_trail(cleaned_dir, out_path, stack, comet_tail, thicken_px,
+                                remove_hotpix, reverse, match_cleaned, out_format,
+                                trim_start, trim_end, brightness_stops, taper, smooth_px)
+    import shutil
+    from modules.workspace import find_workspace
+    if not os.path.isdir(cleaned_dir):
+        raise SystemExit(f"cleaned folder not found: {cleaned_dir}")
+    if out_path is None:
+        out_path = os.path.join(cleaned_dir, "STC_cleaned_star_trail" + star_trail_ext(out_format))
+    scratch = None
+    if save_frames_dir:
+        dest = os.path.abspath(save_frames_dir)
+        if os.path.realpath(dest) == os.path.realpath(cleaned_dir):
+            raise SystemExit("the frames folder cannot be the frames' own folder")
+        if _frames_already_in(dest) and not overwrite_frames:
+            raise SystemExit(f"FRAMES_FOLDER_NOT_EMPTY: {dest}")
+    else:
+        base = find_workspace(cleaned_dir) or cleaned_dir
+        dest = scratch = os.path.join(base, "gapfill_scratch")
+        shutil.rmtree(scratch, ignore_errors=True)
+    if save_accumulation_dir:
+        acc_dir = os.path.abspath(save_accumulation_dir)
+        if os.path.realpath(acc_dir) == os.path.realpath(cleaned_dir):
+            raise SystemExit("the growing-trail folder cannot be the frames' own folder")
+        if _frames_already_in(acc_dir) and not overwrite_frames:
+            raise SystemExit(f"FRAMES_FOLDER_NOT_EMPTY: {acc_dir}")
+    try:
+        t0 = time.time()
+        if gap_fill:
+            fg = None
+            ws = find_workspace(cleaned_dir)
+            if ws and os.path.isfile(os.path.join(ws, "foreground_mask.png")):
+                fg = os.path.join(ws, "foreground_mask.png")
+            make_gapfilled_frames(cleaned_dir, dest, fg)
+            print(f"  gap fill phase: {time.time() - t0:.0f}s", flush=True)
+            stack_dir, match = dest, None
+        elif save_frames_dir:
+            save_plain_frames(cleaned_dir, dest)
+            stack_dir, match = cleaned_dir, match_cleaned
+        else:
+            stack_dir, match = cleaned_dir, match_cleaned
+        if save_accumulation_dir:
+            save_accumulation(stack_dir, acc_dir)
+        return _make_star_trail(stack_dir, out_path, None, comet_tail, thicken_px,
+                                remove_hotpix, reverse, match, out_format,
+                                trim_start, trim_end, brightness_stops, taper, smooth_px,
+                                workspace_from=cleaned_dir)
+    finally:
+        if scratch:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
 if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description="Make a shareable before/after star-trail MP4, Red Trail Map, or full-res cleaned star trail.")
+    ap.add_argument("--gap-fill", action="store_true",
+                    help="star trail from gap-filled frames (the gaps between stars closed)")
+    ap.add_argument("--save-frames", default=None, metavar="DIR",
+                    help="also save the frames (gap-filled when --gap-fill) into DIR")
+    ap.add_argument("--save-accumulation", default=None, metavar="DIR",
+                    help="save the growing trail (frames 1 to N stacked, one picture per frame) into DIR")
+    ap.add_argument("--overwrite-frames", action="store_true",
+                    help="allow --save-frames into a folder that already holds frames")
     ap.add_argument("--original", default=None, help="folder of original frames (video / red map)")
     ap.add_argument("--cleaned", default=None, help="cleaned frames (default: <original>/cleaned)")
     ap.add_argument("--out", default=None, help="output file (default depends on mode)")
@@ -1963,6 +2151,9 @@ if __name__ == "__main__":
                         match_cleaned=args.match_cleaned,
                         thicken_px=args.thicken, smooth_px=args.smooth,
                         remove_hotpix=args.remove_hotpix,
+                        gap_fill=args.gap_fill, save_frames_dir=args.save_frames,
+                        overwrite_frames=args.overwrite_frames,
+                        save_accumulation_dir=args.save_accumulation,
                         reverse=args.reverse,
                         trim_start=args.trim_start, trim_end=args.trim_end,
                         brightness_stops=args.brightness)

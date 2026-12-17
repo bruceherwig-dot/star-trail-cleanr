@@ -34,7 +34,10 @@ from modules import step_timer
 TARGET_PX = 1.5            # wanted spacing of the star dots after folding, in pixels
 MAX_BETWEEN = 8            # most in-between versions folded into one frame
 SKIP_BELOW = 1.5           # a star step at or below this already overlaps: nothing to fill
-STRIP_ROWS = 512           # rows warped at a time, so a whole in-between frame never exists
+STAR_MAX_AREA = 250        # biggest bright blob (pixels, tracking picture) still counted as a star
+SAMPLE_PAIRS = 20          # pairs measured before a run to fix its one star step
+MIN_STAR_DOTS = 8          # fewest star-sized dots needed to measure the step
+STRIP_ROWS = 512          # rows warped at a time, so a whole in-between frame never exists
 BYTES_PER_PX = 70          # working memory per pixel of an 8-bit frame (motion field, frames, copy)
 STAR_SIGMA = 3.0           # a folded-in pixel must stand this many grain-widths above the sky
 
@@ -79,12 +82,50 @@ def between_count(step_px):
 def pair_step_px(flow, nxt):
     """(step, magnitude): the 90th percentile of how far the stars moved in this pair
     of frames, and the per-pixel motion size. `step` is None when too few stars could
-    be followed to say."""
+    be followed to say. Only star-sized bright dots count (STAR_MAX_AREA pixels or less in
+    the tracking picture): a big bright thing that moves on its own, such as a lit flag
+    flapping on a pole (lighthouse set, 2026-12-16: it made the step read 6 to 47 pixels
+    where the stars moved under 1), must not set how the stars are folded."""
     mag = np.hypot(flow[..., 0], flow[..., 1])
-    sel = (flow_gray(nxt) >= 90) & (mag > 0.5)
-    if int(sel.sum()) < 50:
+    t = flow_gray(nxt)
+    h, w = t.shape
+    # On a bright sky (sky near 73) the whole tracking picture is above 90, so a star
+    # must also stand clearly above the LOCAL sky, or the sky is one giant "blob".
+    small = cv2.resize(t.astype(np.float32), (max(1, w // 16), max(1, h // 16)),
+                       interpolation=cv2.INTER_AREA)
+    sky = cv2.resize(cv2.GaussianBlur(small, (0, 0), 4), (w, h), interpolation=cv2.INTER_LINEAR)
+    bright = ((t >= 90) & (t.astype(np.float32) > sky + 40.0)).astype(np.uint8)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(bright)
+    # One value per star-sized dot (its average motion), then the 90th percentile over
+    # the dots, so a flapping flag's many small fringe bits cannot outvote the stars.
+    area = stats[:, cv2.CC_STAT_AREA]
+    mag_sum = np.bincount(labels.ravel(), weights=mag.ravel(), minlength=n)
+    dots = np.nonzero((area <= STAR_MAX_AREA) & (np.arange(n) > 0))[0]
+    per_dot = mag_sum[dots] / area[dots]
+    per_dot = per_dot[per_dot > 0.5]
+    if per_dot.size < MIN_STAR_DOTS:
         return None, mag
-    return float(np.percentile(mag[sel], 90)), mag
+    return float(np.percentile(per_dot, 90)), mag
+
+
+def sample_step(n_frames, load, pairs=SAMPLE_PAIRS):
+    """One star step for a whole run: the median of the step measured on `pairs` frame
+    pairs spread evenly from the 5% to the 95% point of the run. `load(i)` returns frame
+    i (or None). None when too few pairs could be measured. Done once, before any frame
+    is filled, so every frame gets the same in-between count."""
+    if n_frames < 3:
+        return None
+    picks = sorted({int(round(f)) for f in np.linspace(0.05 * (n_frames - 2),
+                                                       0.95 * (n_frames - 2), pairs)})
+    steps = []
+    for i in picks:
+        a, b = load(i), load(i + 1)
+        if a is None or b is None or a.shape != b.shape:
+            continue
+        step, _ = pair_step_px(pair_flow(a, b), b)
+        if step is not None:
+            steps.append(step)
+    return float(np.median(steps)) if len(steps) >= 3 else None
 
 
 def star_gate(im):
@@ -155,8 +196,12 @@ class GapFiller:
     It remembers the last pair's step so a frame whose stars cannot be measured (too
     few found) is filled like its neighbour, not skipped."""
 
-    def __init__(self, available_bytes=None):
+    def __init__(self, available_bytes=None, locked_step=None):
         self.available = available_bytes      # callable returning free bytes, or None
+        # `locked_step`: one star step for the WHOLE run (see sample_step), so every frame
+        # gets the same number of in-between copies and one odd pair (a plane trail, a
+        # flapping flag) cannot change a single frame. None = measure each pair itself.
+        self.locked_step = locked_step
         self.last_count = 0
         self.last_cap = 12.0
         self.notes = []                       # plain-English reasons a frame was left as it was
@@ -185,6 +230,8 @@ class GapFiller:
             with step_timer.step("gapfill.flow"):
                 flow = pair_flow(ref_a, ref_b)
                 step, mag = pair_step_px(flow, ref_b)
+            if self.locked_step is not None:
+                step = self.locked_step
             if step is None:
                 count, cap = self.last_count, self.last_cap
                 step_timer.count("gapfill.flow", "step_not_measured")

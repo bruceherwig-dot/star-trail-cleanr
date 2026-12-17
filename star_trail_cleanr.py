@@ -3312,6 +3312,58 @@ class ShareRenderThread(QThread):
             self.failed.emit(self._kind, str(e))
 
 
+class _PulseBanner(QWidget):
+    """The navy header bar. While a cleaning run is going it fades slowly
+    between its normal navy and a lighter blue (one full cycle every 2.4
+    seconds), so a run in the background is obvious from any tab. The fade is
+    painted OVER the bar's own background and UNDER the icon and text, so the
+    title, version and buttons are never touched. stop_pulse() puts the bar
+    back to plain navy."""
+
+    PULSE_MS = 2400          # one full fade out and back
+    TICK_MS = 60             # repaint rate (about 16 frames a second, light on the CPU)
+    PULSE_COLOR = "#1b3f7a"  # the lighter blue the bar fades toward
+
+    def __init__(self):
+        super().__init__()
+        self.setAttribute(Qt.WA_StyledBackground, True)   # keep the stylesheet navy
+        self._phase = 0.0     # 0 = plain navy, 1 = fully lighter blue
+        self._t0 = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.TICK_MS)
+        self._timer.timeout.connect(self._tick)
+
+    def is_pulsing(self):
+        return self._timer.isActive()
+
+    def start_pulse(self):
+        if self._timer.isActive():
+            return
+        self._t0 = time.monotonic()
+        self._timer.start()
+
+    def stop_pulse(self):
+        self._timer.stop()
+        if self._phase != 0.0:
+            self._phase = 0.0
+            self.update()
+
+    def _tick(self):
+        import math
+        t = ((time.monotonic() - self._t0) * 1000.0) % self.PULSE_MS
+        self._phase = (1.0 - math.cos(2.0 * math.pi * t / self.PULSE_MS)) / 2.0
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._phase > 0.0:
+            p = QPainter(self)
+            c = QColor(self.PULSE_COLOR)
+            c.setAlphaF(self._phase)
+            p.fillRect(self.rect(), c)
+            p.end()
+
+
 class MainWindow(QMainWindow):
     """The app's single main window — everything the user sees and clicks.
 
@@ -4089,7 +4141,8 @@ class MainWindow(QMainWindow):
         subline, a heart-shaped Support (tip jar) button, and the red close X.
         Includes an invisible relaunch button used during development. Returns
         the banner widget."""
-        banner = QWidget()
+        banner = _PulseBanner()
+        self._header_banner = banner      # pulses while a cleaning run is going
         banner.setFixedHeight(80)
         banner.setStyleSheet(f"background-color: {BRAND_HEADER_BG};")
         outer = QHBoxLayout(banner)
@@ -4147,6 +4200,14 @@ class MainWindow(QMainWindow):
         text_col.addStretch()
         outer.addWidget(text_wrap)
         outer.addStretch()
+
+        # "Cleaning in progress" + the spinning | in the middle of the bar, shown on
+        # every tab while a run is going (same moments as the pulse).
+        self._header_status = QLabel("Cleaning in progress")
+        self._header_status.setStyleSheet(
+            f"color: {BRAND_HEADER_SUB}; font-size: 16px; background: transparent;")
+        self._header_status.setVisible(False)
+        outer.addWidget(self._header_status)
 
         self._header_spinner = QLabel("")
         self._header_spinner.setStyleSheet(
@@ -5401,39 +5462,8 @@ class MainWindow(QMainWindow):
         hp_row.addWidget(self._jpeg_quality)
         hp_row.addSpacing(18)
 
-        # Gap Fill (2026-12-15, asked for by Francesco Gerardi, who stacks the cleaned
-        # photos in After Effects). Off unless ticked; the choice is kept. The cleaning
-        # engine folds the in-between steps of the star motion into each frame just before
-        # it writes it (--gap-fill, modules/gapfill.py), so the cleaned photos, the star
-        # trail and the video all come out with the gaps between the stars closed.
-        self._gapfill_chk = QCheckBox("Gap Fill (takes longer to render)")
-        self._gapfill_chk.setFont(step_font)
-        self._gapfill_chk.setChecked(SETTINGS.value("gap_fill", False, type=bool))
-        self._gapfill_chk.toggled.connect(lambda v: SETTINGS.setValue("gap_fill", bool(v)))
-        self._gapfill_chk.setToolTip(
-            "Closes the gaps between the stars in every cleaned photo, so each star is\n"
-            "a short dash instead of a dot and the photos stack into solid trails in\n"
-            "other software. Your original photos are not changed. The cleaned photos\n"
-            "are written already gap-filled, so keep this off if you want them plain.\n"
-            "Adds about 3 to 4 seconds per photo.")
-        hp_row.addWidget(self._gapfill_chk)
-        hp_row.addSpacing(18)
-
-        # Hot pixels and colored specks (2026-12-16). Removed from every photo BEFORE Gap
-        # Fill, because Gap Fill follows the stars and would drag a stuck pixel along into a
-        # dash (measured: specks still bright in the star trail doubled). The engine finds
-        # them once per batch and replaces them with real nearby sky (--remove-specks).
-        self._specks_chk = QCheckBox("Remove hot pixels (takes longer to render)")
-        self._specks_chk.setFont(step_font)
-        self._specks_chk.setChecked(SETTINGS.value("remove_specks", False, type=bool))
-        self._specks_chk.toggled.connect(lambda v: SETTINGS.setValue("remove_specks", bool(v)))
-        self._specks_chk.setToolTip(
-            "Removes hot pixels and colored specks from the sky in every cleaned photo.\n"
-            "Stuck sensor pixels sit on the same spot in every photo while the stars drift\n"
-            "past, so they show up as dots in the star trail. With Gap Fill on they would\n"
-            "also be stretched into little dashes, so they are removed first.\n"
-            "Your original photos are not changed.")
-        hp_row.addWidget(self._specks_chk)
+        # Gap Fill and Remove hot pixels moved to the Star Trail tab (2026-12-17): cleaning
+        # is long enough without them. The tab builds from the cleaned frames afterwards.
         hp_row.addStretch(1)
 
         self._format_combo.currentTextChanged.connect(self._on_format_changed)
@@ -6003,8 +6033,6 @@ class MainWindow(QMainWindow):
         self._format_user_choice = None
         self._format_combo.setCurrentIndex(0)
         self._jpeg_quality.setValue(95)
-        self._gapfill_chk.setChecked(False)
-        self._specks_chk.setChecked(False)
         self._update_mask_status()
         self._update_frame_count()
 
@@ -7144,6 +7172,8 @@ class MainWindow(QMainWindow):
         self._run_timelapse_btn.setVisible(False)   # reappears post-run if frames exist
         self._stack.setCurrentIndex(1)
         self._header_spinner.setVisible(True)
+        self._header_status.setVisible(True)
+        self._header_banner.start_pulse()
 
         self._spinner_chars = "|/-\\"
         self._spinner_idx = 0
@@ -7195,9 +7225,7 @@ class MainWindow(QMainWindow):
             trim_end=trim_end,
             max_batch=getattr(self, "_max_batch", 20),
             mem_note=getattr(self, "_mem_note", ""),
-            twin_prefer=getattr(self, "_twin_prefer", "raw"),
-            gap_fill=self._gapfill_chk.isChecked(),
-            remove_specks=self._specks_chk.isChecked())
+            twin_prefer=getattr(self, "_twin_prefer", "raw"))
         self.worker.progress.connect(self._on_progress)
         self.worker.status.connect(self._on_status)
         self.worker.batch_info.connect(self._on_batch_info)
@@ -7279,6 +7307,10 @@ class MainWindow(QMainWindow):
             self._star_log_title.setText("Star Log")
         if hasattr(self, '_header_spinner'):
             self._header_spinner.setVisible(False)
+        if hasattr(self, '_header_status'):
+            self._header_status.setVisible(False)
+        if hasattr(self, '_header_banner'):
+            self._header_banner.stop_pulse()
 
     def _go_to_setup(self):
         """Stop the timers and switch the Main tab back to the Setup page
@@ -10173,7 +10205,7 @@ class StarTrailPanel(QWidget):
         # A plain note to the right of the dropdown, so nobody is surprised by the
         # wait (Bruce's wording, 2026-11-19). Always shown, even at Off, so it is
         # read before a size is picked.
-        self._smooth_note = QLabel("Will take longer to render")
+        self._smooth_note = QLabel("*")
         self._smooth_note.setStyleSheet(f"font-size: 13px; color: {MUTED_TEXT};")
         _smooth_w = QWidget()
         _sm = QHBoxLayout(_smooth_w); _sm.setContentsMargins(0, 0, 0, 0); _sm.setSpacing(10)
@@ -10227,9 +10259,59 @@ class StarTrailPanel(QWidget):
 
         # Hot-pixel / colored-speck removal. Composes with Comet mode (the backend runs
         # speck removal on the comet result), so only grayed while a build is running.
-        self._hotpix_chk = QCheckBox("Remove hot pixels && colored specks (will take longer to render)")
+        self._hotpix_chk = QCheckBox("Remove hot pixels && colored specks *")
         self._hotpix_text = self._hotpix_chk.text()
         lay.addWidget(self._hotpix_chk)
+
+        # Gap Fill and Save frames to a folder (2026-12-17). INDEPENDENT of each other and of
+        # Smooth & Thicken. Gap Fill: the star trail is stacked from copies of the frames with
+        # the gaps between the stars closed (modules/gapfill.py). Save frames: the frames are
+        # also saved into a folder (gap-filled when Gap Fill is ticked, otherwise plain copies).
+        # The folder row shows only when Save frames is ticked; it defaults to a folder inside
+        # the cleaned folder, which every "Open Cleaned Folder" button already opens.
+        self._gapfill_chk = QCheckBox("Gap Fill *")
+        self._gapfill_chk.setToolTip(
+            "Closes the gaps between the stars, so each star is a short dash instead of a\n"
+            "dot and the trails stack solid. The star trail is built from gap-filled copies\n"
+            "of your frames. Your own frames are not changed.")
+        lay.addWidget(self._gapfill_chk)
+        self._saveframes_chk = QCheckBox("Save frames to a folder")
+        self._saveframes_chk.setToolTip(
+            "Saves the frames themselves, not just the star trail picture. They are\n"
+            "gap-filled if Gap Fill is ticked, otherwise plain copies. Hot-pixel removal\n"
+            "applies to the star trail picture only.")
+        lay.addWidget(self._saveframes_chk)
+        # Under Save frames: what to save. Each frame, and/or the growing trail (accumulation:
+        # picture N holds frames 1 to N stacked, like StarStax). Both ticked at first.
+        self._frames_kinds_w = QWidget()
+        _fk = QHBoxLayout(self._frames_kinds_w)
+        _fk.setContentsMargins(26, 0, 0, 0)
+        self._each_chk = QCheckBox("Each frame")
+        self._each_chk.setChecked(True)
+        self._accum_chk = QCheckBox("Growing trail (image sequence)")
+        self._accum_chk.setToolTip(
+            "Saves one star trail picture per frame: picture 5 has frames 1 to 5 stacked,\n"
+            "picture 6 has frames 1 to 6, and so on. They go in a folder called\n"
+            "accumulation inside the folder you pick.")
+        _fk.addWidget(self._each_chk)
+        _fk.addWidget(self._accum_chk)
+        _fk.addStretch(1)
+        self._frames_kinds_w.setVisible(False)
+        lay.addWidget(self._frames_kinds_w)
+        self._frames_row_w = QWidget()
+        _fr = QHBoxLayout(self._frames_row_w)
+        _fr.setContentsMargins(26, 0, 0, 0)
+        _fr.addWidget(QLabel("Save to:"))
+        self._frames_path = QLineEdit(os.path.join(self._cleaned or "", "star_trail_frames"))
+        _fr.addWidget(self._frames_path, 1)
+        self._frames_choose_btn = QPushButton("Choose Folder")
+        self._frames_choose_btn.clicked.connect(self._choose_frames_folder)
+        _fr.addWidget(self._frames_choose_btn)
+        self._frames_row_w.setVisible(False)
+        lay.addWidget(self._frames_row_w)
+        self._saveframes_chk.toggled.connect(self._frames_row_w.setVisible)
+        self._saveframes_chk.toggled.connect(self._frames_kinds_w.setVisible)
+        self._gapfill_chk.toggled.connect(lambda _v: self._sync_already_done())
 
         self._bar = QProgressBar()
         self._bar.setRange(0, 100)
@@ -10238,6 +10320,11 @@ class StarTrailPanel(QWidget):
         lay.addWidget(self._bar)
         self._status_lbl = _StatusLabel()
         lay.addWidget(self._status_lbl)
+        self._frames_open_btn = QPushButton("Open Frames Folder")
+        self._frames_open_btn.setVisible(False)
+        self._frames_open_btn.clicked.connect(
+            lambda: _open_folder_in_file_manager(getattr(self, "_frames_saved_to", "")))
+        lay.addWidget(self._frames_open_btn)
 
         # Absorb any leftover vertical space here so the controls above stay packed
         # to the top identically to the Timelapse tab (the two tabs share a height).
@@ -10246,6 +10333,11 @@ class StarTrailPanel(QWidget):
         # so you can't open a half-written file.
         # Build first (the big blue action button, matching the app's hero button),
         # then the grey Open buttons below it.
+        # One footnote for every "*" above, bottom right, just over the build button.
+        _foot = QLabel("*will take longer to render")
+        _foot.setAlignment(Qt.AlignRight)
+        _foot.setStyleSheet(f"font-size: 13px; color: {MUTED_TEXT};")
+        lay.addWidget(_foot)
         self._build_btn = QPushButton("Create Star Trail")
         self._build_btn.setFixedHeight(48)
         self._build_btn.setStyleSheet(_hero_btn_css())
@@ -10284,7 +10376,7 @@ class StarTrailPanel(QWidget):
         else:
             self._hotpix_chk.setText(self._hotpix_text)
         self._hotpix_chk.setEnabled(not specks_done)
-        gap_done = bool(on_cleaned and note.get("gap_fill"))
+        gap_done = bool((on_cleaned and note.get("gap_fill")) or self._gapfill_chk.isChecked())
         if gap_done:
             if self._smooth_prev_idx is None:
                 self._smooth_prev_idx = self._size_cb.currentIndex()
@@ -10453,6 +10545,47 @@ class StarTrailPanel(QWidget):
         """'.tif' when the selected frames are TIFFs, otherwise '.jpg'."""
         return cleaned_star_ext(self._selected_source_dir() or "")
 
+    def _choose_frames_folder(self):
+        """Pick where the saved frames go (Choose Folder next to the path)."""
+        start = self._frames_path.text().strip() or self._cleaned or ""
+        folder = QFileDialog.getExistingDirectory(self, "Choose the folder for the frames", start)
+        if folder:
+            self._frames_path.setText(folder)
+
+    def _frames_folder_ok(self):
+        """True when the Save frames folder may be used. A folder that already holds frames
+        is only used after the person says so, so earlier frames are never replaced by surprise."""
+        if not self._saveframes_chk.isChecked():
+            return True
+        if not (self._each_chk.isChecked() or self._accum_chk.isChecked()):
+            self._status_lbl.setVisible(True)
+            self._status_lbl.setText("Tick Each frame or Growing trail, or untick Save frames.")
+            return False
+        path = self._frames_path.text().strip()
+        if not path:
+            self._status_lbl.setVisible(True)
+            self._status_lbl.setText("Choose a folder for the frames, or untick Save frames.")
+            return False
+        from make_share_clip import _frames_already_in
+        self._overwrite_frames = False
+        _acc = os.path.join(path, "accumulation")
+        if self._accum_chk.isChecked() and os.path.isdir(_acc) and _frames_already_in(_acc):
+            _hit = True
+        else:
+            _hit = bool(self._each_chk.isChecked() and os.path.isdir(path) and _frames_already_in(path))
+        if _hit:
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Question)
+            box.setWindowTitle("Folder already has frames")
+            box.setText("That folder already holds frames. Replace the ones with the same names?")
+            yes = box.addButton("Replace them", QMessageBox.AcceptRole)
+            box.addButton("Cancel", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is not yes:
+                return False
+            self._overwrite_frames = True
+        return True
+
     def _start_build(self):
         """Build the finished star trail picture, in the background, from the
         frames the user picked.
@@ -10472,6 +10605,8 @@ class StarTrailPanel(QWidget):
         """
         # Comet length is a FRACTION of the frame count (0.5/0.75/1.0); make_share_clip
         # turns it into a real frame count. 0 = plain trail (Blending Mode = Normal).
+        if not self._frames_folder_ok():
+            return
         comet = self._comet_fraction() if self._mode_comet.isChecked() else 0.0
         # Fading Ends: FRACTION of the frames at each end that fade (0 = off).
         taper = self._taper_fraction() if self._mode_taper.isChecked() else 0.0
@@ -10504,6 +10639,18 @@ class StarTrailPanel(QWidget):
             args += ["--brightness", str(self._bright_sl.value() / 10)]
         if self._hotpix_chk.isChecked():
             args.append("--remove-hotpix")
+        if self._gapfill_chk.isChecked():
+            args.append("--gap-fill")
+        self._frames_saved_to = ""
+        self._frames_open_btn.setVisible(False)
+        if self._saveframes_chk.isChecked():
+            self._frames_saved_to = self._frames_path.text().strip()
+            if self._each_chk.isChecked():
+                args += ["--save-frames", self._frames_saved_to]
+            if self._accum_chk.isChecked():
+                args += ["--save-accumulation", os.path.join(self._frames_saved_to, "accumulation")]
+            if getattr(self, "_overwrite_frames", False):
+                args.append("--overwrite-frames")
         self._skip_msg = ""     # set if the foreground guard bails (HOTPIX_SKIPPED)
         self._ff_lines, self._ff_counts = [], None      # the flash finder's summary (FLASHFINDER: lines)
         if getattr(sys, "frozen", False):
@@ -10526,6 +10673,11 @@ class StarTrailPanel(QWidget):
         self._stack_key = "stack_smooth" if smooth > 0 else "stack"
         _first_guess = (0.5 * max(1, getattr(self, "_seq_used", 0)) if smooth > 0 else 7.0)
         plan = [("stack", float(saved_secs.get(self._stack_key, _first_guess)))]
+        _nfr = max(1, getattr(self, "_seq_used", 0))
+        if self._gapfill_chk.isChecked():
+            plan.insert(0, ("gapfill", float(saved_secs.get("gapfill", 7.0 * _nfr))))
+        elif self._saveframes_chk.isChecked():
+            plan.insert(0, ("save", float(saved_secs.get("save", (0.2 + (1.5 if self._accum_chk.isChecked() else 0)) * _nfr))))
         if self._hotpix_chk.isChecked():
             plan.append(("hotpix", float(saved_secs.get("hotpix", 150.0))))
         total_secs = sum(s for _, s in plan) or 1.0
@@ -10548,7 +10700,9 @@ class StarTrailPanel(QWidget):
         self._bar.setVisible(True)
         self._bar.setValue(0)
         # Spinner + counting-up timer to the left of the phase text.
-        self._phase_text = "Smoothing and stacking…" if smooth > 0 else "Building…"
+        self._phase_text = ("Gap filling frames…" if self._gapfill_chk.isChecked()
+                            else "Saving frames…" if self._saveframes_chk.isChecked()
+                            else "Smoothing and stacking…" if smooth > 0 else "Building…")
         self._build_started = time.time()
         self._spin_idx = 0
         if getattr(self, "_spin_timer", None) is None:
@@ -10556,7 +10710,9 @@ class StarTrailPanel(QWidget):
             self._spin_timer.timeout.connect(self._tick_spinner)
         self._spin_timer.start(200)
         self._tick_spinner()
-        for w in (self._hotpix_chk, self._mode_normal, self._mode_comet, self._mode_taper,
+        for w in (self._hotpix_chk, self._gapfill_chk, self._saveframes_chk,
+                  self._frames_path, self._frames_choose_btn, self._each_chk, self._accum_chk,
+                  self._mode_normal, self._mode_comet, self._mode_taper,
                   self._len_cb,
                   self._reverse_chk, self._size_cb, self._bright_sl, self._src_cb, self._fmt_cb,
                   self._open_img_btn, self._open_dir_btn, self._frame_range):
@@ -10619,9 +10775,9 @@ class StarTrailPanel(QWidget):
                     self._ff_counts = got[1]
                 continue
             low = s.lower()
-            m = re.match(r"(stack|hot-pixel|thicken) phase: (\d+)s$", low)
+            m = re.match(r"(stack|hot-pixel|thicken|gap fill) phase: (\d+)s$", low)
             if m:
-                key = {"hot-pixel": "hotpix"}.get(m.group(1), m.group(1))
+                key = {"hot-pixel": "hotpix", "gap fill": "gapfill"}.get(m.group(1), m.group(1))
                 if key == "stack":
                     key = getattr(self, "_stack_key", "stack")
                 # Floor of 1s so a phase can never vanish from the next bar.
@@ -10633,7 +10789,16 @@ class StarTrailPanel(QWidget):
                 a, b = tail.split("/", 1)
                 if a.strip().isdigit() and b.strip().isdigit():
                     frac = int(a) / max(1, int(b))
-            if "finding specks" in low and frac is not None:
+            if low.startswith("gap fill:") and frac is not None:
+                self._phase_text = "Gap filling frames…"
+                self._set_phase_frac("gapfill", frac)
+            elif low.startswith("growing trail:") and frac is not None:
+                self._phase_text = "Saving growing trail…"
+                self._set_phase_frac("save", frac)
+            elif low.startswith("saving frames:") and frac is not None:
+                self._phase_text = "Saving frames…"
+                self._set_phase_frac("save", frac)
+            elif "finding specks" in low and frac is not None:
                 # Sampling frames IS this phase now. Painting the specks out
                 # afterwards happens on the finished stack in one pass instead of
                 # re-reading every frame, so it no longer reports per-frame and no
@@ -10746,7 +10911,9 @@ class StarTrailPanel(QWidget):
         self._build_btn.setText("Create Star Trail")   # leave "Stop"; the sync picks the final wording
         self._sync_ready_state()
         self._build_btn.setEnabled(True)
-        for w in (self._hotpix_chk, self._mode_normal, self._mode_comet, self._mode_taper,
+        for w in (self._hotpix_chk, self._gapfill_chk, self._saveframes_chk,
+                  self._frames_path, self._frames_choose_btn, self._each_chk, self._accum_chk,
+                  self._mode_normal, self._mode_comet, self._mode_taper,
                   self._len_cb,
                   self._reverse_chk, self._size_cb, self._bright_sl, self._src_cb, self._fmt_cb,
                   self._open_img_btn, self._open_dir_btn, self._frame_range):
@@ -10817,6 +10984,19 @@ class StarTrailPanel(QWidget):
                     })
             except Exception:
                 pass
+            if getattr(self, "_frames_saved_to", ""):
+                # Say where the frames went and offer to open that folder (it may be a
+                # custom folder, so the Open Cleaned Folder buttons would not show it).
+                self._status_lbl.setVisible(True)
+                self._status_lbl.setText("Frames saved to " + self._frames_saved_to)
+                self._frames_open_btn.setVisible(True)
+                try:
+                    if _CURRENT_STAR_LOG and os.path.isfile(_CURRENT_STAR_LOG):
+                        with open(_CURRENT_STAR_LOG, "a", encoding="utf-8") as _f:
+                            _f.write("\nFrames saved to " + self._frames_saved_to
+                                     + (" (gap filled)" if self._gapfill_chk.isChecked() else "") + "\n")
+                except Exception:
+                    pass
             self._open_star()               # auto-open the finished star trail
         else:
             self._bar.setVisible(False)

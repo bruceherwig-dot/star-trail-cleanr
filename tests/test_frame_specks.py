@@ -339,9 +339,9 @@ def test_the_engine_removes_specks_before_gap_fill_and_only_when_asked():
 
 def test_the_main_screen_box_is_wired_to_the_engine_and_the_estimator():
     src = (ROOT / "star_trail_cleanr.py").read_text(encoding="utf-8")
-    assert 'QCheckBox("Remove hot pixels (takes longer to render)")' in src
-    assert 'SETTINGS.value("remove_specks", False, type=bool)' in src
-    assert "remove_specks=self._specks_chk.isChecked()" in src
+    # The Main page box moved to the Star Trail tab on 2026-12-17; the worker still passes it on.
+    assert 'QCheckBox("Remove hot pixels (takes longer to render)")' not in src
+    assert "remove_specks=self._specks_chk.isChecked()" not in src
     assert 'cmd.append("--remove-specks")' in src
     assert "_SPECKS_SEC_PER_MP" in src and 'getattr(self, "remove_specks", False)' in src
 

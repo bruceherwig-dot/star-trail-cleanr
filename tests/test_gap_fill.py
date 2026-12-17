@@ -76,6 +76,34 @@ def test_the_tracker_finds_the_motion_on_a_bright_sky():
     assert step is not None and step > 2.0, "the step is measured too"
 
 
+def test_a_big_moving_bright_thing_does_not_set_the_star_step():
+    """Lighthouse set (2026-12-16): a lit flag flapping 15 px a frame made the star step
+    read 6 to 47 px where the stars moved under 1, so 8 wobbly copies were folded in.
+    Only star-sized dots may set the step."""
+    h, w = 400, 600
+    pts = _stars(h, w, 40)
+    a = _frame(h, w, pts, 0, seed=1)
+    b = _frame(h, w, pts, 1, seed=2)          # stars barely move
+    a[250:380, 420:560] = 255                 # a big bright flag-like patch ...
+    b[250:380, 435:575] = 255                 # ... that jumps 15 px
+    flow = G.pair_flow(a, b)
+    step, _ = G.pair_step_px(flow, b)
+    assert step is None or step < 4.0, f"the flag must not set the step, got {step}"
+
+
+def test_one_sampled_step_gives_every_frame_the_same_copy_count():
+    """The gap movement must not change from one frame to the next: the step is sampled on
+    pairs spread across the run before filling, and a locked step overrides each pair."""
+    pts = _stars(200, 300, 30)
+    frames = [_frame(200, 300, pts, 6 * i, seed=i) for i in range(12)]
+    st = G.sample_step(len(frames), lambda i: frames[i] if 0 <= i < len(frames) else None, pairs=6)
+    assert st is not None and 4.0 < st < 8.0, f"sampled step {st}"
+    assert G.sample_step(2, lambda i: None) is None
+    gf = G.GapFiller(locked_step=st)
+    outs = [gf.fill(frames[i], frames[i], frames[i + 1]) for i in range(4)]
+    assert gf.filled == 4 and gf.between_total == 4 * G.between_count(st)
+
+
 def test_smooth_and_thicken_uses_the_same_tracker():
     """One tracker for both features, so the bright-sky fix reaches Smooth & Thicken too."""
     src = _text("make_share_clip.py")
@@ -174,14 +202,10 @@ def test_a_problem_never_loses_a_frame():
 
 def test_the_box_the_flag_and_the_write_hook_are_wired():
     gui = _text("star_trail_cleanr.py")
-    assert 'QCheckBox("Gap Fill (takes longer to render)")' in gui
-    assert 'SETTINGS.value("gap_fill", False, type=bool)' in gui, "off unless ticked"
-    assert "gap_fill=self._gapfill_chk.isChecked()" in gui, "the run reads the box"
-    assert 'cmd.append("--gap-fill")' in gui, "and hands it to the engine"
-    # the box sits in the same row as the JPG quality spinner
-    a = gui.index("hp_row.addWidget(self._jpeg_quality)")
-    b = gui.index("hp_row.addWidget(self._gapfill_chk)")
-    assert 0 < b - a < 2500 and "layout.addLayout(hp_row)" in gui[b:b + 2400]
+    # Moved to the Star Trail tab on 2026-12-17: the Main page has no Gap Fill box any more
+    # (see test_star_trail_frames_options.py). The engine and worker still support the flag.
+    assert 'cmd.append("--gap-fill")' in gui, "the worker still hands it to the engine"
+    assert "gap_fill=self._gapfill_chk.isChecked()" not in gui, "the Main page no longer sets it"
     eng = _text("astro_clean_v5.py")
     assert '"--gap-fill"' in eng and "from modules.gapfill import GapFiller" in eng
     assert "cleaned = _gap_fill(cleaned, i)" in eng, "repaired frames are filled before the write"

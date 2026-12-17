@@ -184,7 +184,7 @@ def test_the_tab_has_the_smoothing_row_and_three_comet_lengths():
         ["Off", "Light", "Medium", "Strong"], "words, not numbers"
     assert [p._size_cb.itemData(i) for i in range(p._size_cb.count())] == [0, 2, 3, 5]
     assert p._size_cb.currentData() == 0, "smoothing opens Off"
-    assert p._smooth_note.text() == "Will take longer to render", "the slowness note beside the dropdown"
+    assert p._smooth_note.text() == "*", "the star marks the slow option; the footnote says why"
     assert p._smooth_note.parentWidget() is p._size_cb.parentWidget(), "on the same row as the dropdown"
     assert [p._len_cb.itemText(i) for i in range(p._len_cb.count())] == \
         ["Short", "Medium", "Long"], "one Length choice, no percentages"
@@ -459,7 +459,7 @@ def test_the_row_is_called_smooth_and_thicken_and_says_it_thickens():
     assert "Trail Smoothing" not in labels, "the old row label is gone"
     assert "thickens" in p._size_cb.toolTip(), "the hover text says it thickens the trails"
     assert [p._size_cb.itemText(i) for i in range(p._size_cb.count())] == ["Off", "Light", "Medium", "Strong"]
-    assert p._smooth_note.text() == "Will take longer to render", "the render-time note is unchanged"
+    assert p._smooth_note.text() == "*", "the render-time note is unchanged"
 
 
 def test_the_hover_texts_are_short_lines_not_one_screen_wide_line():
