@@ -31,7 +31,16 @@ def test_clear_empties_the_main_page_and_touches_no_files():
     w = S.MainWindow()
     try:
         assert w._clear_btn.text() == "Reset to Defaults"
-        assert w._clear_btn.sizeHint().width() < 200, "the longer name must still fit beside the headline"
+        # The button must fit beside the headline in an ordinary-sized window (the app opens
+        # at 1300 wide). Judged as headline + button, not a fixed button width, so Windows'
+        # wider text does not trip it.
+        from PySide6.QtGui import QFont, QFontMetrics
+        _hf = QFont()
+        _hf.setPointSize(24)
+        _hf.setBold(True)
+        _head_w = QFontMetrics(_hf).horizontalAdvance("Remove the Trails. Keep the Stars.")
+        assert _head_w + w._clear_btn.sizeHint().width() <= 900, \
+            "the longer name must still fit beside the headline"
         w._folder_input.setText(str(d))
         w._update_frame_count()
         t = time.time()
