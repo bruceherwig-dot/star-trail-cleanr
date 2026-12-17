@@ -62,6 +62,7 @@ function ranked($map, $tiebreak = 'alpha') {
 }
 
 function clean_camera($s) {
+    $s = str_replace("\0", '', $s);   // some cameras (GoPro) pad the name with blank bytes
     $s = preg_replace('/\b(corporation|company|imaging|optical|co\.?|ltd\.?|inc\.?)\b/i', '', $s);
     $s = preg_replace('/\s+/', ' ', trim($s));
     $words = explode(' ', $s);
@@ -365,6 +366,11 @@ if (is_readable($REPORTS)) {
                 // Fujifilm...). One photographer can appear under more than one
                 // brand if they've run different makes -- same as the cameras list.
                 $bn = explode(' ', $cc)[0];
+                // OM Digital Solutions took over the Olympus camera line in 2021,
+                // so the two count as one brand; GoPro keeps its capital P.
+                $bl = strtolower($bn);
+                if ($bl === 'om' || $bl === 'olympus') $bn = 'Olympus / OM System';
+                elseif ($bl === 'gopro') $bn = 'GoPro';
                 if ($bn !== '') add_user($brand, $bn, $id);
             }
             // Sensor size: full frame vs crop. Prefer the exact crop factor
