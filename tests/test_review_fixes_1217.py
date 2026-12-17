@@ -90,3 +90,25 @@ def test_a_stopped_batch_is_not_counted_as_cleaned():
     block = src[a:a + 600]
     assert "if not self._graceful_stop_requested:" in block
     assert "est_batches_done_frames += this_batch" in block
+
+
+def test_the_crash_report_reader_text_never_carries_the_folder_path():
+    import cv2
+    import astro_clean_v5 as A
+    from modules.io_safe import robust_imread_diag
+    root = Path(tempfile.mkdtemp(prefix="jane_smith_photos_"))
+    try:
+        (root / "empty.tif").write_bytes(b"")
+        (root / "notes.jpg").write_text("not an image", encoding="utf-8")
+        for name in ("empty.tif", "notes.jpg", "missing.tif"):
+            fp = root / name
+            r = robust_imread_diag(str(fp), cv2.IMREAD_UNCHANGED)
+            raw = str(r[1] if isinstance(r, tuple) else r)
+            assert str(root) in raw or os.path.realpath(str(root)) in raw or name == "x", \
+                "setup: the raw reader text should quote the path for this case"
+            clean = A._scrub_paths_from_diag(fp, raw)
+            assert str(root) not in clean and os.path.realpath(str(root)) not in clean
+            assert "jane_smith_photos" not in clean, "no folder name may survive"
+            assert name in clean, "the file name stays, for triage"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)

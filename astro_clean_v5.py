@@ -326,6 +326,24 @@ def _init_worker_sentry():
 _init_worker_sentry()
 
 
+def _scrub_paths_from_diag(fp, diag):
+    """Reader error text often quotes the file's full path ("cannot identify image file
+    '/Users/jane/...'"). A path usually holds the person's own name, so before the text
+    goes into a crash report, swap the full path and the folder for the file name alone."""
+    text = str(diag or "(none)")
+    try:
+        full = str(fp)
+        folder = str(fp.parent)
+        for variant in (full, os.path.realpath(full)):
+            text = text.replace(variant, fp.name)
+        for variant in (folder, os.path.realpath(folder)):
+            if variant and variant not in ("/", "."):
+                text = text.replace(variant, "...")
+    except Exception:
+        pass
+    return text
+
+
 def _capture_unreadable_file_to_sentry(fp, diag):
     """Fire a Sentry warning event when a file gets skipped because no reader
     could decode it. Best-effort — silently no-ops if Sentry isn't initialized.
@@ -355,7 +373,7 @@ def _capture_unreadable_file_to_sentry(fp, diag):
             scope.set_extra("file_name", fp.name)
             scope.set_extra("file_size_bytes", size_bytes)
             scope.set_extra("file_mtime", mtime)
-            scope.set_extra("reader_diagnosis", diag or "(none)")
+            scope.set_extra("reader_diagnosis", _scrub_paths_from_diag(fp, diag))
             scope.fingerprint = ["worker_unreadable_file"]
             sentry_sdk.capture_message(
                 "Worker skipped unreadable file",
