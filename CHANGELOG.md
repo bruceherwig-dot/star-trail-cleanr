@@ -2,6 +2,19 @@
 
 ---
 
+## v3.20-beta
+This release moves Gap Fill and hot pixel removal to the Star Trail tab so cleaning is faster, adds a way to save your frames to a folder, and fixes two cases where Gap Fill drew wrong marks.
+
+- **Changed: Gap Fill and Remove hot pixels moved to the Star Trail tab.** They are no longer on the main page, so cleaning takes less time. Tick them on the Star Trail tab when you build your star trail. A star shows which options take longer to render.
+- **New: Save frames to a folder.** On the Star Trail tab, tick it to save your frames to a folder you pick. It starts in a folder called star_trail_frames inside your cleaned folder. Choose **Each frame** to save a copy of every frame, gap-filled if Gap Fill is ticked. Choose **Growing trail (image sequence for a time-lapse)** to save one star trail picture per frame, each with the frames so far stacked, in a folder called accumulation. Your own frames are never changed, and the app asks before replacing frames already in a folder. Asked for by Francesco Gerardi.
+- **Improved: Gap Fill is steadier.** It measures how far the stars move on about 20 pairs of frames across the whole run, then uses that one measurement for every frame, so each frame is filled the same way.
+- **Fixed: Gap Fill could smear stars near a plane trail.** It followed the star motion using the next original photo, and a trail in that photo confused it. It now follows the motion in the cleaned frames.
+- **Fixed: Gap Fill drew ticks and wobbly lines when something big and bright moved in the frame**, such as a flag flapping on a pole. Only star-sized dots now count when it measures the star motion.
+- **Improved: Smooth & Thicken turns off while Gap Fill is ticked**, since Gap Fill already fills the gaps.
+- **New: the top bar pulses and says "Cleaning in progress"** while a run is going.
+- **Changed: the main page Reset button now says Reset to Defaults.**
+- **Smoke tests:** 1,030 passing.
+
 ## v3.19-beta
 This release adds Gap Fill, finds many more stuck hot pixels, and tidies the Timelapse and Star Trail tabs.
 
