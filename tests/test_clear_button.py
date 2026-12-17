@@ -40,7 +40,7 @@ def test_clear_empties_the_main_page_and_touches_no_files():
         _hf.setBold(True)
         _head_w = QFontMetrics(_hf).horizontalAdvance("Remove the Trails. Keep the Stars.")
         assert _head_w + w._clear_btn.sizeHint().width() <= 900, \
-            "the longer name must still fit beside the headline"
+            f"the longer name must still fit beside the headline (headline {_head_w}, button {w._clear_btn.sizeHint().width()})"
         w._folder_input.setText(str(d))
         w._update_frame_count()
         t = time.time()
