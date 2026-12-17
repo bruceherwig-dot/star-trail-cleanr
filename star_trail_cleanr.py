@@ -1618,6 +1618,10 @@ class CleanerWorker(QThread):
     frames_planned = Signal(list)
     error = Signal(str)
     done = Signal(str)
+    # The person chose Stop at an unreadable photo (or the unreadable-file cap hit).
+    # Sent INSTEAD of `done` so the screen never reports a stopped run as complete.
+    # (frames_cleaned, frames_total)
+    stopped = Signal(int, int)
 
     # Cap on how many "skip and continue" decisions we'll accept in a single
     # run before auto-stopping. Bruce: "if it continues to fail, then
@@ -2346,10 +2350,7 @@ class CleanerWorker(QThread):
                     _log_est("graceful_stop", i, None, None, None, None,
                              force=True,
                              note=f"skipped_count={self._run_skip_count}")
-                    self.done.emit(
-                        f"Run stopped after {self._run_skip_count} unreadable "
-                        f"file(s). Cleaned {i} of {n_batches} batch(es)."
-                    )
+                    self.stopped.emit(int(est_batches_done_frames), int(total))
                     return
 
                 self.batch_info.emit(i + 1, n_batches)
@@ -2695,7 +2696,11 @@ class CleanerWorker(QThread):
                 self._proc = None
 
                 # Cumulative-rate estimator: advance completed-frames counter
-                est_batches_done_frames += this_batch
+                # A batch the person stopped never cleaned anything: the engine stops while it
+                # is still loading that batch's frames. Counting it would tell them "6 of 6
+                # cleaned" on a run that cleaned nothing.
+                if not self._graceful_stop_requested:
+                    est_batches_done_frames += this_batch
                 _log_est("batch_end", i, this_batch, this_batch, None, None,
                          force=True, note=f"cum_frames={est_batches_done_frames}")
 
@@ -2709,10 +2714,7 @@ class CleanerWorker(QThread):
                 # reported as complete.
                 _log_est("graceful_stop", len(starts), None, None, None, None,
                          force=True, note=f"skipped_count={self._run_skip_count}")
-                self.done.emit(
-                    f"Run stopped after {self._run_skip_count} unreadable "
-                    f"file(s). Cleaned {len(starts)} of {n_batches} batch(es)."
-                )
+                self.stopped.emit(int(est_batches_done_frames), int(total))
                 return
             self.progress.emit(100, 100, "")
             _log_est("run_complete", None, None, None, 100, 0, force=True,
@@ -7145,6 +7147,7 @@ class MainWindow(QMainWindow):
 
         # Go to process page — reset all widgets
         self._process_title.setText("Cleaning in Progress")
+        self._stop_info = None             # (cleaned, total) once the person stops a run
         _p = Path(folder)
         _display = f"{_p.parent.name}/{_p.name}" if _p.parent.name else _p.name
         self._run_source_label.setText(_display)
@@ -7255,6 +7258,7 @@ class MainWindow(QMainWindow):
         self.worker.remaining_estimate.connect(self._on_remaining_estimate)
         self.worker.error.connect(self._on_error)
         self.worker.done.connect(self._on_done)
+        self.worker.stopped.connect(self._on_stopped)
         self.worker.finished.connect(self._on_finished)
         self.worker.bad_file_prompt.connect(self._on_bad_file_prompt)
         self.worker.too_many_bad_files.connect(self._on_too_many_bad_files)
@@ -7892,13 +7896,21 @@ class MainWindow(QMainWindow):
         # if the window is currently in focus.
         QApplication.alert(self)
         self._stop_elapsed_timer()
-        self._process_title.setText("Cleaning Complete")
-        self._progress_bar.setValue(100)
+        _stop = getattr(self, "_stop_info", None)
+        if _stop:
+            _cleaned, _total = _stop
+            self._process_title.setText("Run Stopped")
+            self._progress_bar.setValue(int(100 * _cleaned / _total) if _total else 0)
+            _chunk = "background: #f0a030; border-radius: 9px;"
+        else:
+            self._process_title.setText("Cleaning Complete")
+            self._progress_bar.setValue(100)
+            _chunk = ("background: qlineargradient("
+                      "x1:0, y1:0, x2:1, y2:0, stop:0 #34c759, stop:1 #5dd87a); border-radius: 9px;")
         self._progress_bar.setStyleSheet(
             f"QProgressBar {{ border: 1px solid {CARD_BORDER}; border-radius: 10px; "
             f"background: {CARD_BG}; text-align: center; font-weight: bold; font-size: 14px; color: {CARD_TEXT}; }}"
-            "QProgressBar::chunk { background: qlineargradient("
-            "x1:0, y1:0, x2:1, y2:0, stop:0 #34c759, stop:1 #5dd87a); border-radius: 9px; }"
+            f"QProgressBar::chunk {{ {_chunk} }}"
         )
         self._time_label.setText("")
         self._updated_est_label.setText("")
@@ -7922,8 +7934,25 @@ class MainWindow(QMainWindow):
             self._progress_bar.setFormat("Finishing your star trail and video…")
         else:
             self._complete_pending = False
-            self._progress_bar.setFormat("Complete!")
+            self._progress_bar.setFormat(self._finished_bar_text())
             self._finish_show()
+
+    def _finished_bar_text(self):
+        """Text on the finished progress bar: 'Complete!' for a normal finish, or how
+        far the run got when the person stopped it."""
+        _stop = getattr(self, "_stop_info", None)
+        if _stop:
+            return f"Stopped: {_stop[0]} of {_stop[1]} frames cleaned"
+        return "Complete!"
+
+    def _on_stopped(self, cleaned, total):
+        """The person chose Stop at an unreadable photo (or the unreadable-file cap hit).
+        Shows the finished screen as STOPPED, never as complete: orange bar for the share
+        done, how many frames were cleaned, and one plain message instead of the
+        'Your skies are scrubbed!' summary. The frames cleaned so far stay in the output
+        folder, and the star trail is still built from them."""
+        self._stop_info = (int(cleaned), int(total))
+        self._on_done(self._output_input.text().strip())
 
     def _finish_completion(self):
         """Flip the bar to 'Complete!' and pop the run-complete summary dialog, once the
@@ -7932,7 +7961,7 @@ class MainWindow(QMainWindow):
         if not getattr(self, "_complete_pending", False):
             return
         self._complete_pending = False
-        self._progress_bar.setFormat("Complete!")
+        self._progress_bar.setFormat(self._finished_bar_text())
         self._finish_show()
 
     def _finish_show(self):
@@ -7941,6 +7970,14 @@ class MainWindow(QMainWindow):
         (the in-run stacker just finished). Falls back to the old standalone summary
         popup only if the creator window fails to open, so the user is never stranded."""
         folder = getattr(self, "_done_output_folder", "") or self._output_input.text().strip()
+        _stop = getattr(self, "_stop_info", None)
+        if _stop:
+            # Stopped, not finished: one plain message, no "skies are scrubbed" summary.
+            QMessageBox.information(
+                self, "Run stopped",
+                f"Run stopped. {_stop[0]} of {_stop[1]} frames were cleaned.\n\n"
+                "The frames cleaned so far are in the output folder.")
+            return
         star_path = (star_trail_in(folder, "STC_cleaned_star_trail") if folder else "")
         try:
             self._open_creator_window(folder, star_path, "summary")
