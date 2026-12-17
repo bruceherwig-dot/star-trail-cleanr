@@ -10567,6 +10567,14 @@ class StarTrailPanel(QWidget):
             self._status_lbl.setText("Choose a folder for the frames, or untick Save frames.")
             return False
         from make_share_clip import _frames_already_in
+        # Never save into a folder that holds the person's own photos.
+        _mine = [os.path.realpath(d) for d in (self._cleaned, self._original) if d]
+        if (os.path.realpath(path) in _mine
+                or (self._accum_chk.isChecked()
+                    and os.path.realpath(os.path.join(path, "accumulation")) in _mine)):
+            self._status_lbl.setVisible(True)
+            self._status_lbl.setText("Choose a different folder: that one holds your own photos.")
+            return False
         self._overwrite_frames = False
         _acc = os.path.join(path, "accumulation")
         if self._accum_chk.isChecked() and os.path.isdir(_acc) and _frames_already_in(_acc):
@@ -10641,6 +10649,10 @@ class StarTrailPanel(QWidget):
             args.append("--remove-hotpix")
         if self._gapfill_chk.isChecked():
             args.append("--gap-fill")
+        for _mine in (self._cleaned, self._original):
+            if _mine:
+                args += ["--protect", _mine]
+        self._frames_partial = ""
         self._frames_saved_to = ""
         self._frames_open_btn.setVisible(False)
         if self._saveframes_chk.isChecked():
@@ -10674,10 +10686,15 @@ class StarTrailPanel(QWidget):
         _first_guess = (0.5 * max(1, getattr(self, "_seq_used", 0)) if smooth > 0 else 7.0)
         plan = [("stack", float(saved_secs.get(self._stack_key, _first_guess)))]
         _nfr = max(1, getattr(self, "_seq_used", 0))
+        _before = []
         if self._gapfill_chk.isChecked():
-            plan.insert(0, ("gapfill", float(saved_secs.get("gapfill", 7.0 * _nfr))))
-        elif self._saveframes_chk.isChecked():
-            plan.insert(0, ("save", float(saved_secs.get("save", (0.2 + (1.5 if self._accum_chk.isChecked() else 0)) * _nfr))))
+            _before.append(("gapfill", float(saved_secs.get("gapfill", 7.0 * _nfr))))
+        if self._saveframes_chk.isChecked():
+            if self._each_chk.isChecked() and not self._gapfill_chk.isChecked():
+                _before.append(("save", float(saved_secs.get("save", 0.2 * _nfr))))
+            if self._accum_chk.isChecked():
+                _before.append(("accum", float(saved_secs.get("accum", 1.5 * _nfr))))
+        plan = _before + plan
         if self._hotpix_chk.isChecked():
             plan.append(("hotpix", float(saved_secs.get("hotpix", 150.0))))
         total_secs = sum(s for _, s in plan) or 1.0
@@ -10789,12 +10806,14 @@ class StarTrailPanel(QWidget):
                 a, b = tail.split("/", 1)
                 if a.strip().isdigit() and b.strip().isdigit():
                     frac = int(a) / max(1, int(b))
-            if low.startswith("gap fill:") and frac is not None:
+            if low.startswith("frames_partial:"):
+                self._frames_partial = s.split(":", 1)[1].strip()
+            elif low.startswith("gap fill:") and frac is not None:
                 self._phase_text = "Gap filling frames…"
                 self._set_phase_frac("gapfill", frac)
             elif low.startswith("growing trail:") and frac is not None:
                 self._phase_text = "Saving growing trail…"
-                self._set_phase_frac("save", frac)
+                self._set_phase_frac("accum", frac)
             elif low.startswith("saving frames:") and frac is not None:
                 self._phase_text = "Saving frames…"
                 self._set_phase_frac("save", frac)
@@ -10988,7 +11007,9 @@ class StarTrailPanel(QWidget):
                 # Say where the frames went and offer to open that folder (it may be a
                 # custom folder, so the Open Cleaned Folder buttons would not show it).
                 self._status_lbl.setVisible(True)
-                self._status_lbl.setText("Frames saved to " + self._frames_saved_to)
+                self._status_lbl.setText("Frames saved to " + self._frames_saved_to
+                                         + (f" ({self._frames_partial})"
+                                            if getattr(self, "_frames_partial", "") else ""))
                 self._frames_open_btn.setVisible(True)
                 try:
                     if _CURRENT_STAR_LOG and os.path.isfile(_CURRENT_STAR_LOG):

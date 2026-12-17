@@ -13,7 +13,8 @@ This release moves Gap Fill and hot pixel removal to the Star Trail tab so clean
 - **Improved: Smooth & Thicken turns off while Gap Fill is ticked**, since Gap Fill already fills the gaps.
 - **New: the top bar pulses and says "Cleaning in progress"** while a run is going.
 - **Changed: the main page Reset button now says Reset to Defaults.**
-- **Smoke tests:** 1,030 passing.
+- **Safer saving.** A save folder that holds your own photos (your originals or your cleaned frames) is refused with a plain message, so a save can never replace them. Frames left in a folder from an earlier run are no longer mixed into the new star trail. If some frames cannot be saved, the app says how many instead of reporting success. An unreadable first frame no longer stops Gap Fill.
+- **Smoke tests:** 1,036 passing.
 
 ## v3.19-beta
 This release adds Gap Fill, finds many more stuck hot pixels, and tidies the Timelapse and Star Trail tabs.

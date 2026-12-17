@@ -835,11 +835,16 @@ def save_plain_frames(src_dir, out_dir):
     import shutil
     names = _all_frames(src_dir)
     os.makedirs(out_dir, exist_ok=True)
+    done = 0
     for i, nm in enumerate(names):
-        shutil.copy2(os.path.join(src_dir, nm), os.path.join(out_dir, nm))
+        try:
+            shutil.copy2(os.path.join(src_dir, nm), os.path.join(out_dir, nm))
+            done += 1
+        except OSError:
+            pass
         print(f"  Saving frames: {i + 1}/{len(names)}", flush=True)
-    print(f"  Saving frames: saved {len(names)} frames to {out_dir}", flush=True)
-    return len(names)
+    print(f"  Saving frames: saved {done} frames to {out_dir}", flush=True)
+    return done
 
 
 def save_accumulation(frames_dir, out_dir, jpeg_quality=95):
@@ -888,11 +893,15 @@ def make_gapfilled_frames(cleaned_dir, out_dir, foreground=None, jpeg_quality=95
             return None
         return _to_bgr(robust_imread(os.path.join(cleaned_dir, names[i]), cv2.IMREAD_UNCHANGED))
 
-    first = load(0)
+    first = None
+    for _k in range(min(len(names), 5)):      # the first frame may be unreadable
+        first = load(_k)
+        if first is not None:
+            break
     ground = None
     if foreground and os.path.exists(foreground):
         m = robust_imread(foreground, cv2.IMREAD_GRAYSCALE)
-        if m is not None and m.shape[:2] == first.shape[:2]:
+        if m is not None and first is not None and m.shape[:2] == first.shape[:2]:
             ground = m > 0
     step = sample_step(len(names), load)
     print(f"  Gap Fill: star step {step if step is None else round(step, 2)} px "
@@ -2014,7 +2023,8 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
                     match_cleaned=None, out_format="jpg",
                     trim_start=0, trim_end=0, brightness_stops=0.0, taper=0.0,
                     smooth_px=0, gap_fill=False, save_frames_dir=None,
-                    overwrite_frames=False, save_accumulation_dir=None):
+                    overwrite_frames=False, save_accumulation_dir=None,
+                    protect_dirs=None):
     """make_star_trail with the Star Trail tab's frame options, which are independent:
 
     `gap_fill`: the star trail is stacked from gap-filled copies of the frames (the gaps
@@ -2031,52 +2041,90 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
                                 remove_hotpix, reverse, match_cleaned, out_format,
                                 trim_start, trim_end, brightness_stops, taper, smooth_px)
     import shutil
+    import tempfile
     from modules.workspace import find_workspace
     if not os.path.isdir(cleaned_dir):
         raise SystemExit(f"cleaned folder not found: {cleaned_dir}")
     if out_path is None:
         out_path = os.path.join(cleaned_dir, "STC_cleaned_star_trail" + star_trail_ext(out_format))
-    scratch = None
+    # Folders that hold the person's own photos (the frames being read, the originals, the
+    # cleaned set) can never be a save folder, so a save can never replace them.
+    guarded = [os.path.realpath(d) for d in [cleaned_dir, match_cleaned] + list(protect_dirs or [])
+               if d]
+
+    def _refuse_if_guarded(folder, what):
+        if os.path.realpath(folder) in guarded:
+            raise SystemExit(f"FRAMES_FOLDER_PROTECTED: {folder} ({what} cannot be the folder "
+                             f"that holds your own photos)")
+
+    base = find_workspace(cleaned_dir) or cleaned_dir
+    dest = None
     if save_frames_dir:
         dest = os.path.abspath(save_frames_dir)
-        if os.path.realpath(dest) == os.path.realpath(cleaned_dir):
-            raise SystemExit("the frames folder cannot be the frames' own folder")
+        _refuse_if_guarded(dest, "the frames folder")
         if _frames_already_in(dest) and not overwrite_frames:
             raise SystemExit(f"FRAMES_FOLDER_NOT_EMPTY: {dest}")
-    else:
-        base = find_workspace(cleaned_dir) or cleaned_dir
-        dest = scratch = os.path.join(base, "gapfill_scratch")
-        shutil.rmtree(scratch, ignore_errors=True)
     if save_accumulation_dir:
         acc_dir = os.path.abspath(save_accumulation_dir)
-        if os.path.realpath(acc_dir) == os.path.realpath(cleaned_dir):
-            raise SystemExit("the growing-trail folder cannot be the frames' own folder")
+        _refuse_if_guarded(acc_dir, "the growing-trail folder")
         if _frames_already_in(acc_dir) and not overwrite_frames:
             raise SystemExit(f"FRAMES_FOLDER_NOT_EMPTY: {acc_dir}")
+    scratch = stack_scratch = None
     try:
+        # Gap Fill with no folder to save into works in a folder of its own, made fresh with
+        # a unique name (so nothing of the person's can ever share it) and removed after.
+        if gap_fill and dest is None:
+            dest = scratch = tempfile.mkdtemp(prefix="gapfill_scratch_", dir=base)
         t0 = time.time()
+        expected = len(_all_frames(cleaned_dir))
         if gap_fill:
             fg = None
             ws = find_workspace(cleaned_dir)
             if ws and os.path.isfile(os.path.join(ws, "foreground_mask.png")):
                 fg = os.path.join(ws, "foreground_mask.png")
-            make_gapfilled_frames(cleaned_dir, dest, fg)
+            saved = make_gapfilled_frames(cleaned_dir, dest, fg)
             print(f"  gap fill phase: {time.time() - t0:.0f}s", flush=True)
             stack_dir, match = dest, None
         elif save_frames_dir:
-            save_plain_frames(cleaned_dir, dest)
+            saved = save_plain_frames(cleaned_dir, dest)
             stack_dir, match = cleaned_dir, match_cleaned
         else:
-            stack_dir, match = cleaned_dir, match_cleaned
+            saved, stack_dir, match = expected, cleaned_dir, match_cleaned
+        if gap_fill or save_frames_dir:
+            _report_saved(saved, expected, "frames")
+            if stack_dir == dest:
+                # A folder that held frames from an earlier run must not leak into this
+                # star trail: stack only the frames just written.
+                wrote = [n for n in _all_frames(cleaned_dir)
+                         if os.path.isfile(os.path.join(dest, n))]
+                if len(_all_frames(dest)) != len(wrote):
+                    stack_scratch = tempfile.mkdtemp(prefix="stack_scratch_", dir=base)
+                    for n in wrote:
+                        try:
+                            os.symlink(os.path.join(dest, n), os.path.join(stack_scratch, n))
+                        except OSError:
+                            shutil.copy2(os.path.join(dest, n), os.path.join(stack_scratch, n))
+                    stack_dir = stack_scratch
         if save_accumulation_dir:
-            save_accumulation(stack_dir, acc_dir)
+            done = save_accumulation(stack_dir, acc_dir)
+            _report_saved(done, len(_all_frames(stack_dir)), "growing-trail pictures")
         return _make_star_trail(stack_dir, out_path, None, comet_tail, thicken_px,
                                 remove_hotpix, reverse, match, out_format,
                                 trim_start, trim_end, brightness_stops, taper, smooth_px,
                                 workspace_from=cleaned_dir)
     finally:
-        if scratch:
-            shutil.rmtree(scratch, ignore_errors=True)
+        for _d in (scratch, stack_scratch):
+            if _d:
+                shutil.rmtree(_d, ignore_errors=True)
+
+
+def _report_saved(done, expected, what):
+    """Say plainly when frames could not be saved, instead of letting the run look fine."""
+    if expected and done == 0:
+        raise SystemExit(f"FRAMES_NOT_SAVED: none of the {expected} {what} could be saved "
+                         f"(is the folder writable, and are these photo types supported?)")
+    if done < expected:
+        print(f"FRAMES_PARTIAL: only {done} of {expected} {what} could be saved", flush=True)
 
 
 if __name__ == "__main__":
@@ -2088,6 +2136,8 @@ if __name__ == "__main__":
                     help="also save the frames (gap-filled when --gap-fill) into DIR")
     ap.add_argument("--save-accumulation", default=None, metavar="DIR",
                     help="save the growing trail (frames 1 to N stacked, one picture per frame) into DIR")
+    ap.add_argument("--protect", action="append", default=[], metavar="DIR",
+                    help="a folder of the person's own photos that may never be a save folder (repeatable)")
     ap.add_argument("--overwrite-frames", action="store_true",
                     help="allow --save-frames into a folder that already holds frames")
     ap.add_argument("--original", default=None, help="folder of original frames (video / red map)")
@@ -2154,6 +2204,7 @@ if __name__ == "__main__":
                         gap_fill=args.gap_fill, save_frames_dir=args.save_frames,
                         overwrite_frames=args.overwrite_frames,
                         save_accumulation_dir=args.save_accumulation,
+                        protect_dirs=args.protect,
                         reverse=args.reverse,
                         trim_start=args.trim_start, trim_end=args.trim_end,
                         brightness_stops=args.brightness)

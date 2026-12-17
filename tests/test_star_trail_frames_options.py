@@ -133,3 +133,109 @@ def test_the_growing_trail_checkbox_is_wired():
     assert 'QCheckBox("Growing trail (image sequence for a time-lapse)")' in src
     assert '"--save-accumulation"' in src and 'QCheckBox("Each frame")' in src
     assert "self._saveframes_chk.toggled.connect(self._frames_kinds_w.setVisible)" in src
+
+
+def test_a_folder_that_holds_the_persons_own_photos_can_never_be_a_save_folder():
+    import make_share_clip as M
+    root = Path(tempfile.mkdtemp())
+    try:
+        cleaned, originals = root / "cleaned", root / "originals"
+        cleaned.mkdir()
+        originals.mkdir()
+        _make_frames(cleaned)
+        _make_frames(originals)
+        before = sorted(p.name for p in originals.iterdir())
+        for bad in (originals, cleaned):
+            try:
+                M.make_star_trail(str(cleaned), str(root / "t.jpg"), save_frames_dir=str(bad),
+                                  overwrite_frames=True, protect_dirs=[str(originals)])
+                raise AssertionError("must refuse a folder of the person's own photos")
+            except SystemExit as e:
+                assert "FRAMES_FOLDER_PROTECTED" in str(e)
+        try:
+            M.make_star_trail(str(cleaned), str(root / "t.jpg"), save_accumulation_dir=str(originals),
+                              overwrite_frames=True, protect_dirs=[str(originals)])
+            raise AssertionError("the growing-trail folder is guarded too")
+        except SystemExit as e:
+            assert "FRAMES_FOLDER_PROTECTED" in str(e)
+        assert sorted(p.name for p in originals.iterdir()) == before, "originals untouched"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_old_frames_left_in_a_replaced_folder_do_not_leak_into_the_new_star_trail():
+    import cv2
+    import make_share_clip as M
+    root = Path(tempfile.mkdtemp())
+    try:
+        src, dest = root / "cleaned", root / "saved"
+        src.mkdir()
+        dest.mkdir()
+        _make_frames(src)
+        # an old, very bright frame from an earlier run, with a name the new run never writes
+        cv2.imwrite(str(dest / "zz_old.jpg"), np.full((120, 200, 3), 250, np.uint8))
+        M.make_star_trail(str(src), str(root / "t.jpg"), save_frames_dir=str(dest),
+                          overwrite_frames=True)
+        t = cv2.imread(str(root / "t.jpg"))
+        assert t.mean() < 150, "the old bright frame must not be stacked into the new trail"
+        assert (dest / "zz_old.jpg").exists(), "and it is not deleted either"
+        assert not list(root.glob("**/stack_scratch_*")), "the helper folder is removed"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_frames_that_cannot_be_saved_are_reported_not_hidden():
+    import make_share_clip as M
+    try:
+        M._report_saved(0, 10, "frames")
+        raise AssertionError("saving none must stop the run with a plain message")
+    except SystemExit as e:
+        assert "FRAMES_NOT_SAVED" in str(e)
+    import io
+    import contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        M._report_saved(7, 10, "frames")
+        M._report_saved(10, 10, "frames")
+    assert buf.getvalue().count("FRAMES_PARTIAL: only 7 of 10 frames") == 1
+
+
+def test_an_unreadable_first_frame_does_not_crash_gap_fill_with_a_mask():
+    import cv2
+    import make_share_clip as M
+    root = Path(tempfile.mkdtemp())
+    try:
+        src, out = root / "cleaned", root / "out"
+        src.mkdir()
+        _make_frames(src, n=6)
+        (src / "f_00.jpg").write_bytes(b"not a picture")
+        cv2.imwrite(str(root / "mask.png"), np.full((120, 200), 255, np.uint8))
+        M.make_gapfilled_frames(str(src), str(out), str(root / "mask.png"))
+        assert len(list(out.glob("*.jpg"))) >= 5
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_gap_fill_scratch_has_a_unique_name_and_growing_trail_alone_makes_none():
+    src = _text("make_share_clip.py")
+    assert 'prefix="gapfill_scratch_"' in src, "unique scratch folder, never a fixed name"
+    assert '"gapfill_scratch")' not in src, "no fixed-name folder is deleted"
+    import make_share_clip as M
+    root = Path(tempfile.mkdtemp())
+    try:
+        s = root / "cleaned"
+        s.mkdir()
+        _make_frames(s, n=6)
+        M.make_star_trail(str(s), str(root / "t.jpg"), save_accumulation_dir=str(root / "acc"))
+        assert not list(root.glob("**/gapfill_scratch*")) and not list(root.glob("**/stack_scratch_*"))
+        assert len(list((root / "acc").glob("*.jpg"))) == 6
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def test_the_progress_plan_gives_each_part_of_a_save_its_own_phase():
+    src = _text("star_trail_cleanr.py")
+    assert '_before.append(("accum"' in src and '_set_phase_frac("accum", frac)' in src
+    assert "_before.append((\"save\"" in src
+    assert '"--protect"' in src and "holds your own photos" in src
+    assert "frames_partial:" in src
