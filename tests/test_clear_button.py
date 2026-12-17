@@ -30,7 +30,8 @@ def test_clear_empties_the_main_page_and_touches_no_files():
     saved = {k: S.SETTINGS.value(k) for k in KEYS}
     w = S.MainWindow()
     try:
-        assert w._clear_btn.text() == "Reset"
+        assert w._clear_btn.text() == "Reset to Defaults"
+        assert w._clear_btn.sizeHint().width() < 200, "the longer name must still fit beside the headline"
         w._folder_input.setText(str(d))
         w._update_frame_count()
         t = time.time()

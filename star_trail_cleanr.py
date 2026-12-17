@@ -5120,7 +5120,7 @@ class MainWindow(QMainWindow):
         _head_row.setContentsMargins(0, 0, 0, 0)
         _head_row.addWidget(headline)
         _head_row.addStretch(1)
-        self._clear_btn = QPushButton("Reset")
+        self._clear_btn = QPushButton("Reset to Defaults")
         self._clear_btn.setStyleSheet(_outline_btn_css(14))
         self._clear_btn.setFixedHeight(30)
         self._clear_btn.setCursor(Qt.PointingHandCursor)
