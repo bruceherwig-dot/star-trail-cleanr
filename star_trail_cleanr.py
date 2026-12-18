@@ -10448,6 +10448,15 @@ class StarTrailPanel(QWidget):
         self._frames_choose_btn = QPushButton("Choose Folder")
         self._frames_choose_btn.clicked.connect(self._choose_frames_folder)
         _fr.addWidget(self._frames_choose_btn)
+        # Open the Save to folder right from here (like the main page's Open Folder), greyed out
+        # until the folder exists. It replaces the Open Frames Folder button that used to appear
+        # under the progress bar after a build (Bruce, 2026-12-17).
+        self._frames_open_btn = QPushButton("Open Folder")
+        self._frames_open_btn.clicked.connect(
+            lambda: _open_folder_in_file_manager(self._frames_path.text().strip()))
+        _fr.addWidget(self._frames_open_btn)
+        self._frames_path.textChanged.connect(lambda _t: self._sync_frames_open())
+        self._sync_frames_open()
         self._frames_row_w.setVisible(False)
         lay.addWidget(self._frames_row_w)
         self._saveframes_chk.toggled.connect(self._frames_row_w.setVisible)
@@ -10461,11 +10470,6 @@ class StarTrailPanel(QWidget):
         lay.addWidget(self._bar)
         self._status_lbl = _StatusLabel()
         lay.addWidget(self._status_lbl)
-        self._frames_open_btn = QPushButton("Open Frames Folder")
-        self._frames_open_btn.setVisible(False)
-        self._frames_open_btn.clicked.connect(
-            lambda: _open_folder_in_file_manager(getattr(self, "_frames_saved_to", "")))
-        lay.addWidget(self._frames_open_btn)
 
         # Absorb any leftover vertical space here so the controls above stay packed
         # to the top identically to the Timelapse tab (the two tabs share a height).
@@ -10545,6 +10549,11 @@ class StarTrailPanel(QWidget):
                 self._smooth_prev_idx = None
             self._smooth_note.setText(self._smooth_note_text)
         self._size_cb.setEnabled(not gap_done)
+
+    def _sync_frames_open(self):
+        """The Open Folder button next to Save to is usable only once that folder exists."""
+        p = self._frames_path.text().strip()
+        self._frames_open_btn.setEnabled(bool(p) and os.path.isdir(p))
 
     def _each_on(self):
         """True when every frame is to be saved: whenever Save frames to a folder is ticked
@@ -10812,7 +10821,6 @@ class StarTrailPanel(QWidget):
                 args += ["--protect", _mine]
         self._frames_partial = ""
         self._frames_saved_to = ""
-        self._frames_open_btn.setVisible(False)
         if self._saveframes_chk.isChecked():
             self._frames_saved_to = self._frames_path.text().strip()
             if self._each_on():
@@ -11173,7 +11181,7 @@ class StarTrailPanel(QWidget):
                 self._status_lbl.setText("Frames saved to " + self._frames_saved_to
                                          + (f" ({self._frames_partial})"
                                             if getattr(self, "_frames_partial", "") else ""))
-                self._frames_open_btn.setVisible(True)
+                self._sync_frames_open()
                 try:
                     if _CURRENT_STAR_LOG and os.path.isfile(_CURRENT_STAR_LOG):
                         with open(_CURRENT_STAR_LOG, "a", encoding="utf-8") as _f:
