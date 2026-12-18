@@ -10417,8 +10417,7 @@ class StarTrailPanel(QWidget):
         _fk.setContentsMargins(26, 0, 0, 0)
         # Only offered while Gap Fill is ticked: without it these would be plain copies of the
         # cleaned photos, which are already saved. Bruce, 2026-12-17: "that is the most confusing
-        # thing I've ever read". Growing trail is the main reason to open this section, so it
-        # starts ticked and this one starts unticked.
+        # thing I've ever read". Both boxes start unticked.
         self._each_chk = QCheckBox("Save the gap-filled photos")
         self._each_chk.setChecked(False)
         self._each_chk.setVisible(False)
@@ -10426,7 +10425,7 @@ class StarTrailPanel(QWidget):
             "Saves your photos again with the gaps between the stars filled, in the folder\n"
             "you pick, so you can use them in another program. Your own photos are never changed.")
         self._accum_chk = QCheckBox("Growing trail (image sequence for a time-lapse)")
-        self._accum_chk.setChecked(True)
+        self._accum_chk.setChecked(False)      # off to start (Bruce, 2026-12-17)
         self._accum_chk.setToolTip(
             "Saves one star trail picture per frame: picture 5 has frames 1 to 5 stacked,\n"
             "picture 6 has frames 1 to 6, and so on. They go in a folder called\n"

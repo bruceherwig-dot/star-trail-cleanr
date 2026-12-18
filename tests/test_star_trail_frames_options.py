@@ -241,7 +241,7 @@ def test_the_progress_plan_gives_each_part_of_a_save_its_own_phase():
     assert "frames_partial:" in src
 
 
-def test_save_the_gap_filled_photos_is_only_offered_with_gap_fill_and_growing_trail_starts_ticked():
+def test_save_the_gap_filled_photos_is_only_offered_with_gap_fill_and_both_start_unticked():
     """Bruce, 2026-12-17: 'Each frame' was the most confusing thing on the tab, because without Gap
     Fill it only made plain copies of photos that are already saved."""
     import tempfile
@@ -260,7 +260,7 @@ def test_save_the_gap_filled_photos_is_only_offered_with_gap_fill_and_growing_tr
         cv2.imwrite(str(c / f"IMG_{i}.jpg"), img)
     p = S.StarTrailPanel(str(c), "", original_folder=str(d))
     p._saveframes_chk.setChecked(True)
-    assert p._accum_chk.isChecked() and not p._each_chk.isChecked(), "Growing trail starts ticked"
+    assert not p._accum_chk.isChecked() and not p._each_chk.isChecked(), "both start unticked"
     assert p._each_chk.isHidden() and not p._each_on()
     p._gapfill_chk.setChecked(True)
     assert not p._each_chk.isHidden(), "offered once Gap Fill is ticked"
