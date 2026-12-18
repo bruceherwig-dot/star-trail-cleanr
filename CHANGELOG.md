@@ -2,6 +2,17 @@
 
 ---
 
+## v3.25-beta
+This release makes the Star Trail tab faster and easier to watch while it works.
+
+- **Faster: Gap Fill now works on several frames at a time.** Before, it used one core of your computer while the rest sat idle. On 12 real 27-megapixel frames it took about 40 percent less time (126s down to 73s), and every picture came out identical to the one-at-a-time version. It only does this when the star step is fixed for the whole run, and it limits itself by free memory.
+- **New: "about 3m left" on the Star Trail tab.** The timer now shows an estimate of the time left, counting Gap Fill, saved frames, Growing trail, hot pixel removal and the stacking. It is remembered per frame, so a long run won't make a short one look slow. It says "about" and rounds up.
+- **Fixed: the progress bar text was invisible on some Macs.** The Star Trail and Timelapse progress bars now have their own style, so the timer and time left always show.
+- **Fixed: the two blue buttons on the main page** ("Open Cleaned Folder" and "Star Trail & Timelapse") now keep a margin around their words.
+- **Smoke tests:** 1,094 passing.
+
+---
+
 ## v3.24-beta
 This is a small release that adds two warnings to the Save frames option on the Star Trail tab and tidies its wording.
 
