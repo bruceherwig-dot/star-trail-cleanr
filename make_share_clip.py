@@ -1029,6 +1029,17 @@ def make_red_trail_map(original_dir, out_path=None, masks_dir=None,
     return out_path
 
 
+def _fold_depth(im, top):
+    """A frame as float32 on the stack's own scale (top = 255 or 65535). A frame of the
+    other depth is promoted or reduced by the same x257 the cleaning engine uses, so an
+    8-bit frame among 16-bit ones is never clipped or crashed on."""
+    f = im.astype(np.float32)
+    frame_top = 65535.0 if im.dtype == np.uint16 else 255.0
+    if frame_top != top:
+        f *= top / frame_top
+    return f
+
+
 def _comet_stack_fullres(dirpath, names, tail_frames):
     """DEV-ONLY comet stack. Like _stack_fullres, but dims the running stack a
     little before folding each new frame, so every star trail fades into a comet
@@ -1038,12 +1049,15 @@ def _comet_stack_fullres(dirpath, names, tail_frames):
     trail is about 4% bright (near invisible) after that many frames."""
     fade = 0.04 ** (1.0 / max(int(tail_frames), 1))
     acc = None
+    top = None
     used = 0
     for i, nm in enumerate(names):
-        im = robust_imread(os.path.join(dirpath, nm), cv2.IMREAD_COLOR)
+        im = _to_bgr(robust_imread(os.path.join(dirpath, nm), cv2.IMREAD_UNCHANGED))
         if im is None:
             continue
-        f = im.astype(np.float32)
+        if top is None:       # the first readable frame sets the stack's depth
+            top = 65535.0 if im.dtype == np.uint16 else 255.0
+        f = _fold_depth(im, top)
         if acc is None:
             acc = f
         else:
@@ -1059,7 +1073,7 @@ def _comet_stack_fullres(dirpath, names, tail_frames):
         return None
     print(f"  comet star trail: faded-stacked {used} frames "
           f"(tail {int(tail_frames)} frames, per-frame dim {fade:.3f})", flush=True)
-    return np.clip(acc, 0, 255).astype(np.uint8)
+    return np.clip(acc, 0, top).astype(np.uint16 if top > 255 else np.uint8)
 
 
 # Tapered Ends: how dark the very first / very last frame is, in photographic
@@ -1106,12 +1120,15 @@ def _taper_stack_fullres(dirpath, names, fraction):
     n = len(names)
     ramp = taper_ramp_frames(n, fraction)
     acc = None
+    top = None
     used = 0
     for i, nm in enumerate(names):
-        im = robust_imread(os.path.join(dirpath, nm), cv2.IMREAD_COLOR)
+        im = _to_bgr(robust_imread(os.path.join(dirpath, nm), cv2.IMREAD_UNCHANGED))
         if im is None:
             continue
-        f = im.astype(np.float32)
+        if top is None:       # the first readable frame sets the stack's depth
+            top = 65535.0 if im.dtype == np.uint16 else 255.0
+        f = _fold_depth(im, top)
         w = taper_weight(i, n, ramp)
         if w < 1.0:
             f *= w ** (1.0 / TAPER_GAMMA)   # light multiplier -> stored-value multiplier
@@ -1127,7 +1144,7 @@ def _taper_stack_fullres(dirpath, names, fraction):
         return None
     print(f"  tapered star trail: stacked {used} frames "
           f"(ramp {ramp} frames at each end)", flush=True)
-    return np.clip(acc, 0, 255).astype(np.uint8)
+    return np.clip(acc, 0, top).astype(np.uint16 if top > 255 else np.uint8)
 
 
 def _thicken(img, px, fg_mask=None):
