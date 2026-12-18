@@ -847,28 +847,59 @@ def save_plain_frames(src_dir, out_dir):
     return done
 
 
-def save_accumulation(frames_dir, out_dir, jpeg_quality=95):
-    """Save the growing trail: picture N is frames 1 to N lighten-stacked, one file per frame
-    (like StarStax saving each step). Same names and file type as the frames. Reads the frames
-    one at a time and never changes them. Returns how many pictures were written."""
+def save_accumulation(frames_dir, out_dir, jpeg_quality=95, comet_tail=0.0, taper=0.0,
+                      thicken_px=0, brightness_stops=0.0, fg=None):
+    """Save the growing trail: picture N is the star trail made from frames 1 to N, one file
+    per frame (like StarStax saving each step). Same names and file type as the frames. It
+    follows the look picked on the Star Trail tab, so the pictures are a time-lapse of the
+    finished trail being drawn:
+      * plain: frames 1 to N lighten-stacked;
+      * Comet (`comet_tail`, a fraction of the whole run, as for the finished trail): the same
+        running fade, so picture N is the comet after N frames, tail behind a bright head;
+      * Fading Ends (`taper`, a fraction of the run): only the START fades in. The end is still
+        growing, so it cannot fade out yet (the last picture therefore has no end fade);
+      * Thickening and Brightness are applied to every picture, as to the finished trail.
+    Trail Smoothing and hot-pixel removal are NOT applied (smoothing builds in-between frames
+    and cannot be done one step at a time; see the Star Trail tab's note).
+    Reads the frames one at a time and never changes them. Returns how many pictures were
+    written."""
     names = _all_frames(frames_dir)
     os.makedirs(out_dir, exist_ok=True)
+    n = len(names)
+    fade = None
+    if comet_tail and float(comet_tail) > 0 and not (taper and float(taper) > 0):
+        fade = 0.04 ** (1.0 / max(1, int(round(float(comet_tail) * n))))
+    ramp = taper_ramp_frames(n, taper) if (taper and float(taper) > 0) else 0
     acc = None
+    top = None
     done = 0
     for i, nm in enumerate(names):
         im = _to_bgr(robust_imread(os.path.join(frames_dir, nm), cv2.IMREAD_UNCHANGED))
         if im is None:
             continue
+        if top is None:       # the first readable frame sets the pictures' depth
+            top = 65535.0 if im.dtype == np.uint16 else 255.0
+        f = _fold_depth(im, top)
+        if ramp > 0 and i < ramp:         # start fade only: weights by frames in from the start
+            f *= taper_weight(i, 10 ** 9, ramp) ** (1.0 / TAPER_GAMMA)
         if acc is None:
-            acc = im.copy()
+            acc = f
         else:
-            if im.shape != acc.shape:
-                continue
-            im, acc = _match_depth(im, acc)
-            np.maximum(acc, im, out=acc)
+            if f.shape != acc.shape:
+                f = cv2.resize(f, (acc.shape[1], acc.shape[0]), interpolation=cv2.INTER_AREA)
+            if fade is not None:
+                acc *= fade
+            np.maximum(acc, f, out=acc)
+        pic = np.clip(acc, 0, top).astype(np.uint16 if top > 255 else np.uint8)
+        if thicken_px and int(thicken_px) > 0:
+            pic = _thicken(pic, thicken_px, fg)
+        if brightness_stops and float(brightness_stops) != 0.0:
+            pic = apply_brightness(pic, brightness_stops)
         ext = os.path.splitext(nm)[1].lower()
+        if ext in (".jpg", ".jpeg") and pic.dtype == np.uint16:
+            pic = (pic >> 8).astype(np.uint8)
         params = [cv2.IMWRITE_JPEG_QUALITY, int(jpeg_quality)] if ext in (".jpg", ".jpeg") else None
-        if robust_imwrite(os.path.join(out_dir, nm), acc, params):
+        if robust_imwrite(os.path.join(out_dir, nm), pic, params):
             done += 1
         print(f"  Growing trail: {i + 1}/{len(names)}", flush=True)
     print(f"  Growing trail: saved {done} pictures to {out_dir}", flush=True)
@@ -2126,7 +2157,17 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
                             shutil.copy2(os.path.join(dest, n), os.path.join(stack_scratch, n))
                     stack_dir = stack_scratch
         if save_accumulation_dir:
-            done = save_accumulation(stack_dir, acc_dir)
+            _fg_acc = None
+            try:
+                from modules.io_safe import robust_imread as _rd
+                _ws_a = find_workspace(cleaned_dir)
+                if _ws_a and os.path.isfile(os.path.join(_ws_a, "foreground_mask.png")):
+                    _fg_acc = _rd(os.path.join(_ws_a, "foreground_mask.png"), cv2.IMREAD_GRAYSCALE)
+            except Exception:
+                _fg_acc = None
+            done = save_accumulation(stack_dir, acc_dir, comet_tail=comet_tail, taper=taper,
+                                     thicken_px=thicken_px, brightness_stops=brightness_stops,
+                                     fg=_fg_acc)
             _report_saved(done, len(_all_frames(stack_dir)), "growing-trail pictures")
         return _make_star_trail(stack_dir, out_path, None, comet_tail, thicken_px,
                                 remove_hotpix, reverse, match, out_format,

@@ -131,7 +131,7 @@ def test_growing_trail_saves_one_stacked_picture_per_frame():
 def test_the_growing_trail_checkbox_is_wired():
     src = _text("star_trail_cleanr.py")
     assert 'QCheckBox("Growing trail (image sequence for a time-lapse)")' in src
-    assert '"--save-accumulation"' in src and 'QCheckBox("Save the gap-filled photos")' in src
+    assert '"--save-accumulation"' in src and 'QCheckBox("Save each photo")' in src
     assert "self._saveframes_chk.toggled.connect(self._frames_kinds_w.setVisible)" in src
 
 
@@ -241,9 +241,9 @@ def test_the_progress_plan_gives_each_part_of_a_save_its_own_phase():
     assert "frames_partial:" in src
 
 
-def test_save_the_gap_filled_photos_is_only_offered_with_gap_fill_and_both_start_unticked():
-    """Bruce, 2026-12-17: 'Each frame' was the most confusing thing on the tab, because without Gap
-    Fill it only made plain copies of photos that are already saved."""
+def test_save_each_photo_is_always_offered_and_ticking_save_frames_ticks_it():
+    """Bruce, 2026-12-17: Comet Mode, no Gap Fill, and he still wants his photos saved. 'Save each
+    photo' is always there; ticking Save frames must not leave a box that cannot run."""
     import tempfile
     from pathlib import Path
     import cv2
@@ -259,12 +259,12 @@ def test_save_the_gap_filled_photos_is_only_offered_with_gap_fill_and_both_start
         cv2.imwrite(str(d / f"IMG_{i}.jpg"), img)
         cv2.imwrite(str(c / f"IMG_{i}.jpg"), img)
     p = S.StarTrailPanel(str(c), "", original_folder=str(d))
+    p._mode_comet.setChecked(True)
+    assert not p._gapfill_chk.isChecked()
+    assert not p._each_chk.isChecked() and not p._accum_chk.isChecked(), "both start unticked"
     p._saveframes_chk.setChecked(True)
-    assert not p._accum_chk.isChecked() and not p._each_chk.isChecked(), "both start unticked"
-    assert p._each_chk.isHidden() and not p._each_on()
-    p._gapfill_chk.setChecked(True)
-    assert not p._each_chk.isHidden(), "offered once Gap Fill is ticked"
-    p._each_chk.setChecked(True)
-    assert p._each_on()
-    p._gapfill_chk.setChecked(False)
-    assert p._each_chk.isHidden() and not p._each_on(), "a stale tick must not count without Gap Fill"
+    assert not p._each_chk.isHidden(), "offered without Gap Fill"
+    assert p._each_chk.isChecked() and p._each_on(), "ticking Save frames ticks Save each photo"
+    assert not p._accum_chk.isChecked()
+    p._each_chk.setChecked(False)
+    assert p._saveframes_chk.isChecked() and not p._each_on(), "it can still be unticked"
