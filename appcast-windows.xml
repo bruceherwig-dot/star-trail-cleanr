@@ -6,6 +6,13 @@
     <description>Auto-update feed for Star Trail CleanR on Windows.</description>
     <language>en</language>
         <item>
+            <title>Version 3.24-beta</title>
+            <pubDate>Fri, 18 Dec 2026 17:32:55 +0000</pubDate>
+            <sparkle:version>3.24</sparkle:version>
+            <sparkle:shortVersionString>3.24-beta</sparkle:shortVersionString>
+            <enclosure url="https://github.com/bruceherwig-dot/star-trail-cleanr/releases/download/v3.24-beta/StarTrailCleanRSetup.exe" length="713759388" type="application/octet-stream" sparkle:edSignature="/O3g0aFtntz1hmzHP38wist6vgd8e9oghhDHNov/Uv2vLAeuyRhuv0yZbOcIUwz7UGh6FQo+eNJtNjwFOmIMCQ=="/>
+        </item>
+        <item>
             <title>Version 3.23-beta</title>
             <pubDate>Fri, 18 Dec 2026 08:40:28 +0000</pubDate>
             <sparkle:version>3.23</sparkle:version>
