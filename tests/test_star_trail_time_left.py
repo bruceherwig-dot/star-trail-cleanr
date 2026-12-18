@@ -51,3 +51,21 @@ def test_remembered_step_times_are_per_frame_for_gap_fill_hot_pixels_and_the_res
     assert 'saved_secs[_k + "_pf"] = float(_v) / _nf' in SRC
     for key in ('_est(self._stack_key,', '_est("gapfill",', '_est("save",', '_est("accum",', '_est("hotpix",'):
         assert key in SRC, key
+
+
+def test_the_progress_bar_is_styled_so_its_text_always_shows():
+    """The Mac's built-in bar left the timer text invisible (2026-12-18). The Star Trail tab's bar
+    now has its own style: dark text, a light track and a light fill."""
+    i = SRC.index("# Styled by hand: the Mac's built-in bar left the timer")
+    block = SRC[i:i + 900]
+    assert "setStyleSheet" in block and "color: #1f2937" in block and "setFixedHeight" in block
+
+
+def test_the_two_blue_setup_buttons_keep_a_margin_around_their_words():
+    """Bruce, 2026-12-18: 'Open Cleaned Folder' and 'Star Trail & Timelapse' touched their edges."""
+    for name in ("_setup_open_btn", "_setup_timelapse_btn"):
+        i = SRC.index(f"self.{name} = QPushButton(")
+        block = SRC[i:i + 700]
+        assert "padding: 0 18px" in block and "font-size: 20px" in block, name
+    assert "btn_row.addWidget(self._setup_open_btn, 3)" in SRC
+    assert "btn_row.addWidget(self._setup_timelapse_btn, 3)" in SRC

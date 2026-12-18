@@ -54,6 +54,7 @@ The previous crossfade-boomerang version of the video is archived at
 archive/make_share_clip_crossfade_2026_06_13.py.
 """
 import os
+import threading
 import sys
 import time
 import cv2
@@ -1021,22 +1022,50 @@ def make_gapfilled_frames(cleaned_dir, out_dir, foreground=None, jpeg_quality=95
     print(f"  Gap Fill: star step {step if step is None else round(step, 2)} px "
           f"(sampled across the run)", flush=True)
     gf = GapFiller(available_bytes=_available_bytes, locked_step=step)
-    done = 0
-    prev = None
-    for i, nm in enumerate(names):
+    _lock = threading.Lock()
+    _progress = {"done": 0, "finished": 0}
+
+    def one(i):
+        """Gap Fill frame i and save it. With the star step fixed for the whole run
+        (sample_step), a frame depends only on itself and its neighbour, so frames can be
+        done side by side and give exactly the same pictures as one at a time."""
+        nm = names[i]
         cur = load(i)
-        nxt = load(i + 1)
-        if cur is None:
-            continue
-        ra, rb = (cur, nxt) if nxt is not None else (prev, cur)
-        out = gf.fill(cur, ra, rb, ground) if ra is not None else cur
-        dst = os.path.join(out_dir, nm)
-        ext = os.path.splitext(nm)[1].lower()
-        params = [cv2.IMWRITE_JPEG_QUALITY, int(jpeg_quality)] if ext in (".jpg", ".jpeg") else None
-        if robust_imwrite(dst, out, params):
-            done += 1
-        prev = cur
-        print(f"  Gap Fill: {i + 1}/{len(names)}", flush=True)
+        saved = False
+        if cur is not None:
+            nxt = load(i + 1)
+            if nxt is not None:
+                ra, rb = cur, nxt
+            else:                                  # the last frame: carry the motion forward
+                ra, rb = load(i - 1), cur
+            out = gf.fill(cur, ra, rb, ground) if ra is not None else cur
+            ext = os.path.splitext(nm)[1].lower()
+            params = [cv2.IMWRITE_JPEG_QUALITY, int(jpeg_quality)] if ext in (".jpg", ".jpeg") else None
+            saved = bool(robust_imwrite(os.path.join(out_dir, nm), out, params))
+        with _lock:
+            _progress["done"] += 1 if saved else 0
+            _progress["finished"] += 1
+            print(f"  Gap Fill: {_progress['finished']}/{len(names)}", flush=True)
+        return saved
+
+    # Worker count: frames are independent only when the step is locked; each worker holds one
+    # frame's working memory (BYTES_PER_PX per pixel), so the count is capped by free memory.
+    workers = 1
+    if step is not None and first is not None and len(names) > 2:
+        from modules.gapfill import memory_needed
+        need = memory_needed(first.shape[0], first.shape[1], first.dtype)
+        avail = _available_bytes()
+        by_mem = int(0.5 * avail / need) if (avail and need > 0) else 1
+        workers = max(1, min(6, (os.cpu_count() or 2) // 2, by_mem, len(names)))
+    if workers > 1:
+        print(f"  Gap Fill: working on {workers} frames at a time", flush=True)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            list(ex.map(one, range(len(names))))
+    else:
+        for i in range(len(names)):
+            one(i)
+    done = _progress["done"]
     for why in gf.notes:
         print(f"  NOTE: some frames were left as they were: {why}", flush=True)
     print(f"  Gap Fill: saved {done} of {len(names)} frames to {out_dir}", flush=True)

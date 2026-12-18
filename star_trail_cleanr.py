@@ -5556,31 +5556,31 @@ class MainWindow(QMainWindow):
             f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; }}"
         )
         self._run_btn.clicked.connect(self._run)
-        btn_row.addWidget(self._run_btn, 2)
+        btn_row.addWidget(self._run_btn, 4)      # 4:3:3 so the blue buttons' words keep a margin
 
         self._setup_open_btn = QPushButton("Open Cleaned Folder")
         self._setup_open_btn.setFixedHeight(48)
         self._setup_open_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {BRAND_HEADING_BLUE}; color: white; font-size: 22px; "
-            f"font-weight: bold; border-radius: 6px; border: none; }}"
+            f"QPushButton {{ background-color: {BRAND_HEADING_BLUE}; color: white; font-size: 20px; "
+            f"font-weight: bold; border-radius: 6px; border: none; padding: 0 18px; }}"
             f"QPushButton:hover {{ background-color: {BRAND_HEADING_HOVER}; }}"
             f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; }}"
         )
         self._setup_open_btn.setEnabled(False)
         self._setup_open_btn.clicked.connect(self._open_output_from_setup)
-        btn_row.addWidget(self._setup_open_btn, 1)
+        btn_row.addWidget(self._setup_open_btn, 3)
 
         self._setup_timelapse_btn = QPushButton("Star Trail && Timelapse")
         self._setup_timelapse_btn.setFixedHeight(48)
         self._setup_timelapse_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {BRAND_HEADING_BLUE}; color: white; font-size: 22px; "
-            f"font-weight: bold; border-radius: 6px; border: none; }}"
+            f"QPushButton {{ background-color: {BRAND_HEADING_BLUE}; color: white; font-size: 20px; "
+            f"font-weight: bold; border-radius: 6px; border: none; padding: 0 18px; }}"
             f"QPushButton:hover {{ background-color: {BRAND_HEADING_HOVER}; }}"
             f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; }}"
         )
         self._setup_timelapse_btn.setEnabled(False)
         self._setup_timelapse_btn.clicked.connect(self._open_timelapse_from_setup)
-        btn_row.addWidget(self._setup_timelapse_btn, 1)
+        btn_row.addWidget(self._setup_timelapse_btn, 3)
         layout.addLayout(btn_row)
 
         scroll = QScrollArea()
@@ -9193,6 +9193,14 @@ class TimelapsePanel(QWidget):
         self._bar.setRange(0, 100)
         self._bar.setValue(0)
         self._bar.setVisible(False)
+        # Styled by hand: the Mac's built-in bar left the timer and "about Xm left" text invisible
+        # (Bruce, 2026-12-18: a minute into a Gap Fill run and the bar showed nothing at all).
+        # Dark text on a light track and a light-blue fill reads at every percentage.
+        self._bar.setFixedHeight(26)
+        self._bar.setStyleSheet(
+            "QProgressBar { background: #e2e8f0; border: 1px solid #b8c2d0; border-radius: 8px;"
+            " color: #1f2937; font-size: 14px; text-align: center; }"
+            "QProgressBar::chunk { background: #8cc4f5; border-radius: 7px; }")
         lay.addWidget(self._bar)
         self._status_lbl = _StatusLabel()
         lay.addWidget(self._status_lbl)
@@ -10493,6 +10501,14 @@ class StarTrailPanel(QWidget):
         self._bar.setRange(0, 100)
         self._bar.setValue(0)
         self._bar.setVisible(False)
+        # Styled by hand: the Mac's built-in bar left the timer and "about Xm left" text invisible
+        # (Bruce, 2026-12-18: a minute into a Gap Fill run and the bar showed nothing at all).
+        # Dark text on a light track and a light-blue fill reads at every percentage.
+        self._bar.setFixedHeight(26)
+        self._bar.setStyleSheet(
+            "QProgressBar { background: #e2e8f0; border: 1px solid #b8c2d0; border-radius: 8px;"
+            " color: #1f2937; font-size: 14px; text-align: center; }"
+            "QProgressBar::chunk { background: #8cc4f5; border-radius: 7px; }")
         lay.addWidget(self._bar)
         self._status_lbl = _StatusLabel()
         lay.addWidget(self._status_lbl)
