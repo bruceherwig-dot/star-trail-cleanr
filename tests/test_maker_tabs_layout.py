@@ -345,3 +345,15 @@ def test_a_short_window_shrinks_the_picture_instead_of_piling_labels_on_it():
     assert cap.top() >= thumb.bottom(), f"caption {cap} is drawn over the picture {thumb}"
     assert row.top() >= cap.bottom(), f"Open buttons {row} are drawn over the caption {cap}"
     p.close()
+
+
+def test_length_is_narrow_and_gap_fill_shares_the_smooth_row():
+    """Bruce, 2026-12-17: 'wasted space'. The Length dropdown ran the full width of the window and
+    Gap Fill had a row to itself beside an almost empty Smooth & Thicken row."""
+    import star_trail_cleanr as S
+    _app()
+    p = _star_panel(True)
+    p._mode_taper.setChecked(True)
+    assert _fixed_h(p._len_cb), "Length must be only as wide as its words"
+    assert p._gapfill_chk.parentWidget() is p._size_cb.parentWidget(), \
+        "Gap Fill belongs on the Smooth & Thicken row"

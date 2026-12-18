@@ -10282,8 +10282,9 @@ class StarTrailPanel(QWidget):
         _lpage = QWidget()
         _lh = QHBoxLayout(_lpage); _lh.setContentsMargins(0, 0, 0, 0); _lh.setSpacing(8)
         _lh.addWidget(self._len_label)
-        _lh.addWidget(self._len_cb, 1)
+        _lh.addWidget(_fit_combo(self._len_cb))     # as wide as Short / Medium / Long, no wider
         _lh.addWidget(self._reverse_chk)
+        _lh.addStretch(1)
 
         self._style_opts = QStackedWidget()
         self._style_opts.addWidget(QWidget())      # 0: Normal, no options
@@ -10340,7 +10341,6 @@ class StarTrailPanel(QWidget):
         # Named "Smooth & Thicken" on screen (Bruce, 2026-11-21): the blur also makes the
         # trails wider, which "Trail Smoothing" did not say. Internal names are unchanged.
         _row("Smooth & Thicken", _smooth_w)
-        _gf_slot = lay.count()      # Gap Fill goes right here, beside Smooth & Thicken
 
         # Brightness of the finished trail: a midtone curve that keeps black and white
         # where they are (see make_share_clip.apply_brightness). The slider counts
@@ -10400,9 +10400,10 @@ class StarTrailPanel(QWidget):
             "Closes the gaps between the stars, so each star is a short dash instead of a\n"
             "dot and the trails stack solid. The star trail is built from gap-filled copies\n"
             "of your frames. Your own frames are not changed.")
-        _gfw = QWidget(); _gfh = QHBoxLayout(_gfw)
-        _gfh.setContentsMargins(_LABEL_W + 6, 0, 0, 0); _gfh.addWidget(self._gapfill_chk)
-        lay.insertWidget(_gf_slot, _gfw)
+        # On the Smooth & Thicken row, right of its note (the row had room to spare; Gap Fill
+        # used to take a whole row of its own). Bruce, 2026-12-17: "wasted space".
+        _sm.insertSpacing(2, 24)
+        _sm.insertWidget(3, self._gapfill_chk)
         self._saveframes_chk = QCheckBox("Save frames to a folder")
         self._saveframes_chk.setToolTip(
             "Saves the frames themselves, not just the star trail picture. They are\n"
