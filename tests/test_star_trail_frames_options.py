@@ -131,7 +131,7 @@ def test_growing_trail_saves_one_stacked_picture_per_frame():
 def test_the_growing_trail_checkbox_is_wired():
     src = _text("star_trail_cleanr.py")
     assert 'QCheckBox("Growing trail (image sequence for a time-lapse)")' in src
-    assert '"--save-accumulation"' in src and 'QCheckBox("Each frame")' in src
+    assert '"--save-accumulation"' in src and 'QCheckBox("Save the gap-filled photos")' in src
     assert "self._saveframes_chk.toggled.connect(self._frames_kinds_w.setVisible)" in src
 
 
@@ -239,3 +239,32 @@ def test_the_progress_plan_gives_each_part_of_a_save_its_own_phase():
     assert "_before.append((\"save\"" in src
     assert '"--protect"' in src and "holds your own photos" in src
     assert "frames_partial:" in src
+
+
+def test_save_the_gap_filled_photos_is_only_offered_with_gap_fill_and_growing_trail_starts_ticked():
+    """Bruce, 2026-12-17: 'Each frame' was the most confusing thing on the tab, because without Gap
+    Fill it only made plain copies of photos that are already saved."""
+    import tempfile
+    from pathlib import Path
+    import cv2
+    import numpy as np
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    import star_trail_cleanr as S
+    d = Path(tempfile.mkdtemp())
+    c = d / "cleaned"
+    c.mkdir()
+    for i in range(30):
+        img = np.full((40, 60, 3), 30, np.uint8)
+        cv2.imwrite(str(d / f"IMG_{i}.jpg"), img)
+        cv2.imwrite(str(c / f"IMG_{i}.jpg"), img)
+    p = S.StarTrailPanel(str(c), "", original_folder=str(d))
+    p._saveframes_chk.setChecked(True)
+    assert p._accum_chk.isChecked() and not p._each_chk.isChecked(), "Growing trail starts ticked"
+    assert p._each_chk.isHidden() and not p._each_on()
+    p._gapfill_chk.setChecked(True)
+    assert not p._each_chk.isHidden(), "offered once Gap Fill is ticked"
+    p._each_chk.setChecked(True)
+    assert p._each_on()
+    p._gapfill_chk.setChecked(False)
+    assert p._each_chk.isHidden() and not p._each_on(), "a stale tick must not count without Gap Fill"
