@@ -2,6 +2,22 @@
 
 ---
 
+## v3.21-beta
+This release tidies the main page and the Star Trail, Timelapse and finish screens, gives the window a white look on Mac and Windows, and fixes a few cases where a stopped run or a crash report said the wrong thing.
+
+- **Changed: the main page is now three steps.** 1. Choose Your Photos (folder and how many frames to clean), 2. Create Foreground Mask, 3. Save Your Cleaned Photos (folder, format and quality). The two notes above the buttons are now one quiet block, and Reset to Defaults is a small link.
+- **Changed: the mask step explains itself.** It now reads "Create a rough mask to keep the software focused on cleaning the stars."
+- **Improved: the Star Trail tab.** Gap Fill sits right beside Smooth & Thicken, with a "Cleanup and saving" heading above the hot pixel and save boxes. The Smooth & Thicken note now says "Off while Gap Fill is on", or "Gap Fill was already applied while cleaning" when your cleaning run did it.
+- **Improved: the Timelapse tab.** It shows how long your video will be first ("Your video: about 12 seconds long"), and the quality choices read Standard: for sharing, High: for editing, and Maximum: biggest files.
+- **Improved: the finish screen.** The spacing is tighter and the share lines are smaller and quieter, so the results and buttons stand out.
+- **Changed: a white window on Mac and Windows**, even when your computer is set to dark mode.
+- **Fixed: stopping at an unreadable photo said "Cleaning Complete".** It now says "Run Stopped" with an orange bar showing how many frames were cleaned.
+- **Fixed: Gap Fill is switched off when your source is the original photos.** It works on cleaned frames only, and the tab says so instead of building a wrong stack.
+- **Safer crash reports.** The unreadable-photo report no longer carries your folder path, and a crash report no longer carries folder names.
+- **Smoke tests:** 1,044 passing.
+
+---
+
 ## v3.20-beta
 This release moves Gap Fill and hot pixel removal to the Star Trail tab so cleaning is faster, adds a way to save your frames to a folder, and fixes two cases where Gap Fill drew wrong marks.
 
