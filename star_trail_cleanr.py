@@ -10460,11 +10460,8 @@ class StarTrailPanel(QWidget):
         self._accum_chk = QCheckBox("Growing trail (image sequence for a time-lapse)")
         self._accum_chk.setChecked(False)      # off to start (Bruce, 2026-12-17)
         self._accum_chk.setToolTip(
-            "Saves one star trail picture per frame: picture 5 shows the trail after frames\n"
-            "1 to 5, picture 6 after 1 to 6, and so on, in the style you picked (Comet Mode\n"
-            "and Fading Ends included, plus Thicken and Brightness). Smooth & Thicken and\n"
-            "hot-pixel removal are not applied. They go in a folder called accumulation\n"
-            "inside the folder you pick.")
+            "Saves a picture for each frame, showing the star trail growing.\n"
+            "Most people use these to create a time-lapse.")
         _fk.addWidget(self._accum_chk)
         _fk.addStretch(1)
         self._frames_kinds_w.setVisible(False)
