@@ -46,6 +46,7 @@ visualization of that array.
 """
 
 import math
+from pathlib import Path
 import numpy as np
 from PySide6.QtWidgets import (
     QWidget, QGraphicsView, QGraphicsScene, QGraphicsPixmapItem,
@@ -797,9 +798,19 @@ class MaskPainterWidget(QWidget):
         banner_layout.addStretch()
 
         self._nav_widget = QWidget()
-        nav_layout = QHBoxLayout(self._nav_widget)
+        _nav_outer = QVBoxLayout(self._nav_widget)
+        _nav_outer.setContentsMargins(0, 0, 0, 0)
+        _nav_outer.setSpacing(2)
+        # Which photo is showing ("Photo 12 of 300"), so stepping with the arrows is never a guess.
+        self._frame_pos_lbl = QLabel("")
+        self._frame_pos_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self._frame_pos_lbl.setStyleSheet("color: #d0f0d0; font-size: 14px; font-weight: bold;")
+        _nav_outer.addWidget(self._frame_pos_lbl)
+        _nav_row = QWidget()
+        nav_layout = QHBoxLayout(_nav_row)
         nav_layout.setContentsMargins(0, 0, 0, 0)
         nav_layout.setSpacing(6)
+        _nav_outer.addWidget(_nav_row)
 
         nav_lbl = QLabel("Skyline hard to see?")
         nav_lbl.setStyleSheet("color: #a0d0a0; font-size: 14px;")
@@ -991,6 +1002,11 @@ class MaskPainterWidget(QWidget):
         the Cmd key automatically, so these are Cmd+Z / Cmd+Shift+Z on a Mac."""
         QShortcut(QKeySequence("Ctrl+Z"), self, self._on_undo)
         QShortcut(QKeySequence("Ctrl+Shift+Z"), self, self._on_redo)
+        # Step through the folder's photos from the keyboard: arrows move one, Shift+arrow ten.
+        QShortcut(QKeySequence("Left"), self, lambda: self._step_frames(-1))
+        QShortcut(QKeySequence("Right"), self, lambda: self._step_frames(1))
+        QShortcut(QKeySequence("Shift+Left"), self, lambda: self._step_frames(-10))
+        QShortcut(QKeySequence("Shift+Right"), self, lambda: self._step_frames(10))
 
     # ── Public API ───────────────────────────────────────────────────────────
 
@@ -1033,25 +1049,42 @@ class MaskPainterWidget(QWidget):
     def _prev_frame(self):
         """Banner left-arrow: show the previous photo as the background (mask kept).
         Stops at the first photo."""
-        if self._frame_idx > 0:
-            self._frame_idx -= 1
-            self._show_background(self._frame_idx)
+        self._step_frames(-1)
 
     def _next_frame(self):
         """Banner right-arrow: show the next photo as the background (mask kept).
         Stops at the last photo."""
-        if self._frame_idx < len(self._frame_paths) - 1:
-            self._frame_idx += 1
-            self._show_background(self._frame_idx)
+        self._step_frames(1)
+
+    def _step_frames(self, delta):
+        """Move `delta` photos forward (+) or back (-), clamped to the folder. A photo
+        the app cannot open is skipped in the same direction and the count above the
+        arrows says so, instead of the counter moving on while the picture stayed."""
+        n = len(self._frame_paths)
+        if n <= 1:
+            return
+        step = 1 if delta > 0 else -1
+        target = max(0, min(n - 1, self._frame_idx + delta))
+        skipped = 0
+        while 0 <= target < n and target != self._frame_idx:
+            if self._show_background(target):
+                self._frame_idx = target
+                break
+            skipped += 1
+            target += step
+        self._frame_skipped = skipped
+        self._update_frame_nav()
 
     def _show_background(self, idx):
-        """Swap the background to photo `idx`, keeping the painted mask."""
+        """Swap the background to photo `idx`, keeping the painted mask. Returns False
+        (and changes nothing) when that photo cannot be opened."""
         import cv2
         from modules.io_safe import robust_imread
         img = robust_imread(self._frame_paths[idx], cv2.IMREAD_COLOR)
-        if img is not None:
-            self._view.set_background_image(img)
-        self._update_frame_nav()
+        if img is None:
+            return False
+        self._view.set_background_image(img)
+        return True
 
     def _update_frame_nav(self):
         """Show the arrows only for multi-photo folders; grey out the ends."""
@@ -1060,6 +1093,11 @@ class MaskPainterWidget(QWidget):
             self._nav_widget.hide()
             return
         self._nav_widget.show()
+        _skipped = getattr(self, "_frame_skipped", 0)
+        self._frame_pos_lbl.setText(
+            f"Photo {self._frame_idx + 1} of {n}"
+            + (f"  ({_skipped} unreadable skipped)" if _skipped else ""))
+        self._frame_pos_lbl.setToolTip(Path(self._frame_paths[self._frame_idx]).name)
         self._prev_frame_btn.setEnabled(self._frame_idx > 0)
         self._next_frame_btn.setEnabled(self._frame_idx < n - 1)
 
