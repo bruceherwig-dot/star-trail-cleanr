@@ -10412,11 +10412,11 @@ class StarTrailPanel(QWidget):
         _sm.insertWidget(3, self._gapfill_chk)
         self._saveframes_chk = QCheckBox("Save frames to a folder")
         self._saveframes_chk.setToolTip(
-            "Saves every frame in your Frame Range, with the look you picked built in\n"
-            "(Comet Mode, Fading Ends, Smooth and Brightness, gap-filled if Gap Fill is\n"
-            "ticked), so stacking them with Lighten in another program, like After Effects,\n"
-            "gives your star trail. With no look picked they are plain copies. Thicken and\n"
-            "hot-pixel removal apply to the star trail picture only.")
+            "Saves every frame in your Frame Range with your chosen style applied to each\n"
+            "one (Comet Mode, Fading Ends, Smooth and Brightness, and Gap Fill if ticked).\n"
+            "Stack them with Lighten in another program, like After Effects, to get your\n"
+            "star trail. If you pick no style, they are plain copies of your photos.\n"
+            "Thicken and hot-pixel removal apply to the star trail picture only.")
         lay.addWidget(self._saveframes_chk)
         # Under Save frames: what to save. Each frame, and/or the growing trail (accumulation:
         # picture N holds frames 1 to N stacked, like StarStax). Both ticked at first.
@@ -10553,6 +10553,20 @@ class StarTrailPanel(QWidget):
                 self._smooth_prev_idx = None
             self._smooth_note.setText(self._smooth_note_text)
         self._size_cb.setEnabled(not gap_done)
+
+    def _saved_frames_would_be_plain_copies(self):
+        """True when Save frames is ticked, nothing would change the saved frames (Normal style,
+        no Smooth, no Brightness, no Gap Fill) and Growing trail is off, so the folder would only
+        hold duplicates of photos that are already saved."""
+        if not self._saveframes_chk.isChecked() or self._accum_chk.isChecked():
+            return False
+        if self._gapfill_chk.isChecked():
+            return False
+        if not self._mode_normal.isChecked():
+            return False
+        if int(self._size_cb.currentData() or 0) > 0:
+            return False
+        return self._bright_sl.value() == 0
 
     def _sync_frames_open(self):
         """The Open Folder button next to Save to is usable only once that folder exists."""
@@ -10746,6 +10760,21 @@ class StarTrailPanel(QWidget):
             self._status_lbl.setVisible(True)
             self._status_lbl.setText("Choose a different folder: that one holds your own photos.")
             return False
+        if self._saved_frames_would_be_plain_copies():
+            # Bruce, 2026-12-17: Normal, nothing changed, no growing trail: the saved frames would
+            # just be duplicates of the photos already on disk. Say so before wasting the time.
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Question)
+            box.setWindowTitle("Save frames")
+            box.setText("These frames will be duplicates")
+            box.setInformativeText(
+                "Nothing is changing them, so you'll get the same photos you already have. "
+                "Pick a style, or tick Growing trail.")
+            go = box.addButton("Save Anyway", QMessageBox.AcceptRole)
+            box.addButton("Go Back", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is not go:
+                return False
         self._overwrite_frames = False
         _acc = os.path.join(path, "accumulation")
         if self._accum_chk.isChecked() and os.path.isdir(_acc) and _frames_already_in(_acc):

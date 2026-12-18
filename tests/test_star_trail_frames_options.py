@@ -355,3 +355,37 @@ def test_saved_frames_carry_the_look_so_a_plain_lighten_stack_gives_the_trail():
             "no look picked: the saved frames are plain copies"
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def test_a_warning_is_due_only_when_saved_frames_would_be_plain_copies():
+    """Bruce, 2026-12-17: Normal style, nothing changed, no growing trail, Save frames ticked:
+    the folder would only hold duplicates, so the app warns first."""
+    import tempfile
+    from pathlib import Path
+    import cv2
+    import numpy as np
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    import star_trail_cleanr as S
+    d = Path(tempfile.mkdtemp())
+    c = d / "cleaned"
+    c.mkdir()
+    for i in range(30):
+        img = np.full((40, 60, 3), 30, np.uint8)
+        cv2.imwrite(str(d / f"IMG_{i}.jpg"), img)
+        cv2.imwrite(str(c / f"IMG_{i}.jpg"), img)
+    p = S.StarTrailPanel(str(c), "", original_folder=str(d))
+    assert not p._saved_frames_would_be_plain_copies(), "Save frames is not ticked"
+    p._saveframes_chk.setChecked(True)
+    assert p._saved_frames_would_be_plain_copies(), "Normal and nothing changed: duplicates"
+    p._accum_chk.setChecked(True)
+    assert not p._saved_frames_would_be_plain_copies(), "Growing trail is the point then"
+    p._accum_chk.setChecked(False)
+    p._gapfill_chk.setChecked(True)
+    assert not p._saved_frames_would_be_plain_copies(), "Gap Fill changes the frames"
+    p._gapfill_chk.setChecked(False)
+    p._mode_comet.setChecked(True)
+    assert not p._saved_frames_would_be_plain_copies(), "Comet Mode is built into the frames"
+    p._mode_normal.setChecked(True)
+    p._bright_sl.setValue(5)
+    assert not p._saved_frames_would_be_plain_copies(), "Brightness is built into the frames"
