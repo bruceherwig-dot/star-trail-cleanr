@@ -750,6 +750,14 @@ def repair_frame(frame: np.ndarray, mask: np.ndarray,
             small = isinstance(seg, BoxMask)
             # A small piece is checked as it is; a full-frame mask is scanned whole.
             _seg_has_px = seg.any() if small else (seg > 0).any()
+            # Only repair an outline the cleaning step still accepts: one that overlaps the
+            # final mask. The small-piece filter drops a rejected detection from the mask but
+            # not from this list, so without this check it was painted over anyway.
+            if _seg_has_px:
+                if small:
+                    _seg_has_px = bool(((seg.piece > 0) & trail[seg.slices]).any())
+                else:
+                    _seg_has_px = bool(((seg > 0) & trail).any())
             if _seg_has_px and small:
                 if sheet is None:
                     sheet = np.zeros(seg.shape, seg.piece.dtype)
