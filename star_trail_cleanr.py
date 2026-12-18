@@ -220,7 +220,7 @@ from PySide6.QtWidgets import (
     QGridLayout, QSizePolicy,
 )
 import queue
-from PySide6.QtCore import Qt, QThread, Signal, QSettings, QTimer, QProcess
+from PySide6.QtCore import Qt, QThread, Signal, QSettings, QTimer, QProcess, QSize
 from PySide6.QtGui import QFont, QPixmap, QIcon, QPalette, QColor, QPainter, QIntValidator, QFontMetrics
 
 from mask_painter import MaskPainterWidget
@@ -9061,11 +9061,10 @@ class TimelapsePanel(QWidget):
             r.addStretch(1)
             lay.addLayout(r)
 
-        # Source: the original, uncleaned frames (default when we have them) or the
-        # cleaned frames. "Original" is only offered when we actually have that
-        # folder; without it the only choice is Cleaned. Bruce's call: a timelapse
-        # of the originals, with all the airplanes still running around, is much
-        # more fun to watch than the cleaned one. The Star Trail tab opens on Cleaned.
+        # Source: the cleaned frames (default) or the original, uncleaned frames.
+        # "Original" is only offered when we actually have that folder. The tab opens on
+        # Cleaned, like the Star Trail tab (Bruce, 2026-12-17; it used to open on Original,
+        # with all the airplanes still running around).
         # The menu words spell out which is which ("Original uncleaned frames",
         # "Cleaned frames", Bruce 2026-12-13); the code only ever reads the hidden
         # tags "original" / "cleaned", so the words can change freely.
@@ -9074,13 +9073,14 @@ class TimelapsePanel(QWidget):
         self._source_cb.addItem("Cleaned frames", "cleaned")
         if original_folder and os.path.isdir(original_folder):
             self._source_cb.addItem("Original uncleaned frames", "original")
-            self._source_cb.setCurrentIndex(self._source_cb.findData("original"))
         # Until a cleaning run has written frames there is nothing to pick under
-        # "Cleaned", so it stays in the list but grayed out (Original is then the
-        # only usable choice).
+        # "Cleaned", so it stays in the list but grayed out and the tab opens on Original
+        # (the only usable choice).
         if not folder_has_image_frames(cleaned_folder):
             _gray_out_combo_item(self._source_cb, "cleaned",
                                  "Available after a cleaning run finishes.")
+            if original_folder and os.path.isdir(original_folder):
+                self._source_cb.setCurrentIndex(self._source_cb.findData("original"))
         _row("Source", self._source_cb)
 
         # Frame Range: leave out frames at the start and/or the end. A timelapse has
@@ -9223,7 +9223,7 @@ class TimelapsePanel(QWidget):
                    self._fmt_cb):
             cb.currentIndexChanged.connect(self._update_estimate)
         self._source_cb.currentIndexChanged.connect(self._reload_frames)
-        self._reload_frames()   # load the default-source frames (Original when offered) + estimate + poster
+        self._reload_frames()   # load the default-source frames (Cleaned when there are some) + estimate + poster
         self._refresh_play_state()   # enable Play video if a rendered timelapse already exists
         _make_labels_selectable(self)   # house rule: all GUI text is copy/paste-able
 
@@ -9959,6 +9959,43 @@ _COMET_LENGTHS = (0.5, 1.0, 2.0)
 _TAPER_LENGTHS = (0.1, 0.2, 0.3)
 
 
+class _ElasticPicture(QLabel):
+    """The finished-trail picture box. It wants _PREVIEW_W x _PREVIEW_H, but when the window is
+    too short for everything on the tab it is the part that gives way (down to a minimum
+    height), instead of the caption and Open buttons being squeezed on top of it (Bruce's
+    screenshots, 2026-12-17). The picture is redrawn to fit whatever size the box ends up at."""
+    _MIN_H = 110
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._full = None
+        self.setFixedWidth(_PREVIEW_W)
+        self.setMinimumHeight(self._MIN_H)
+        self.setMaximumHeight(_PREVIEW_H)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+
+    def set_full_pixmap(self, pm):
+        self._full = pm
+        self.update()
+
+    def sizeHint(self):
+        return QSize(_PREVIEW_W, _PREVIEW_H)
+
+    def minimumSizeHint(self):
+        return QSize(_PREVIEW_W, self._MIN_H)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)            # the dark rounded background from the stylesheet
+        if self._full is None or self._full.isNull():
+            return
+        from PySide6.QtGui import QPainter
+        scaled = self._full.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        p = QPainter(self)
+        p.drawPixmap((self.width() - scaled.width()) // 2,
+                     (self.height() - scaled.height()) // 2, scaled)
+        p.end()
+
+
 class StarTrailPanel(QWidget):
     """The Star Trail tab inside CreatorWindow, opened when a clean finishes.
 
@@ -10029,11 +10066,10 @@ class StarTrailPanel(QWidget):
         # the old build-on-demand thumb meant a window opened before any trail
         # existed could never show the first build. Arrows flank the preview and
         # appear only when more than one built trail exists.
-        self._thumb = QLabel()
+        self._thumb = _ElasticPicture()
         self._thumb.setAlignment(Qt.AlignCenter)
         # Fixed LANDSCAPE box: portrait images center inside it with side margins
         # instead of ballooning the window height. Same box on both tabs.
-        self._thumb.setFixedSize(_PREVIEW_W, _PREVIEW_H)
         self._thumb.setStyleSheet("background: #141414; border-radius: 6px;")
         self._thumb.setCursor(Qt.PointingHandCursor)
         self._thumb.mousePressEvent = lambda e: self._open_star()
@@ -10980,8 +11016,7 @@ class StarTrailPanel(QWidget):
             self._ph.show()
             self._sync_ready_state()
             return
-        self._thumb.setPixmap(pm.scaled(_PREVIEW_W, _PREVIEW_H,
-                                        Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self._thumb.set_full_pixmap(pm)
         self._thumb.show()
         # One line under the picture, not two (matches the Timelapse tab's height):
         # the filename and position when there are several builds to page through,

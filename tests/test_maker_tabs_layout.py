@@ -313,3 +313,35 @@ def test_star_trail_tab_while_building_still_fits_a_laptop_screen():
     p._bar.setVisible(False)
     p._sync_ready_state()
     assert not p._open_row_w.isHidden(), "the Open buttons come back when the build ends"
+
+
+def test_a_short_window_shrinks_the_picture_instead_of_piling_labels_on_it():
+    """Bruce's screenshots, 2026-12-17: ticking 'Save frames to a folder' made the Star Trail tab
+    taller than the window, and the filename caption and Open buttons were drawn over the bottom of
+    the picture. The picture is the part that gives way now. With the tab squeezed well below what
+    it wants, the caption must start below the picture and the buttons below the caption."""
+    import cv2
+    import numpy as np
+    import star_trail_cleanr as S
+    _app()
+    td = tempfile.mkdtemp()
+    for i in range(30):
+        _jpg(Path(td) / f"IMG_{i:03d}.jpg")
+    ws = os.path.dirname(S.workspace_path(td, "x", create=True))
+    star = os.path.join(ws, "STC_cleaned_star_trail.jpg")
+    for n in ("STC_cleaned_star_trail", "STC_star_trail_plain_cleaned_2", "STC_star_trail_taper-20_cleaned"):
+        cv2.imwrite(os.path.join(ws, n + ".jpg"), np.full((400, 600, 3), 60, np.uint8))
+    p = S.StarTrailPanel(td, star, original_folder=None)
+    p._refresh_builds(select_newest=True)
+    p._mode_taper.setChecked(True)
+    p._saveframes_chk.setChecked(True)
+    want = p.layout().sizeHint().height()
+    p.resize(560, want - 90)                 # a window 90 px too short for the whole tab
+    p.show()
+    QApplication_ = __import__("PySide6.QtWidgets", fromlist=["QApplication"]).QApplication
+    QApplication_.processEvents()
+    thumb, cap, row = p._thumb.geometry(), p._name_lbl.geometry(), p._open_row_w.geometry()
+    assert thumb.height() < S._PREVIEW_H, "the picture should have given way"
+    assert cap.top() >= thumb.bottom(), f"caption {cap} is drawn over the picture {thumb}"
+    assert row.top() >= cap.bottom(), f"Open buttons {row} are drawn over the caption {cap}"
+    p.close()

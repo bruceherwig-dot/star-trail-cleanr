@@ -37,7 +37,7 @@ if str(REPO) not in sys.path:
 #
 # The Timelapse tab opens on Original when the originals are on disk (Bruce,
 # 2026-09-30: they carry the most movement). The Star Trail tab stays on Cleaned.
-TIMELAPSE_DEFAULTS = {"source": "original", "style": "plain", "size": "2k",
+TIMELAPSE_DEFAULTS = {"source": "cleaned", "style": "plain", "size": "2k",
                       "fps": 24, "blend": 3, "format": "mp4"}
 
 
@@ -129,3 +129,16 @@ def test_nothing_writes_the_remembered_keys_any_more():
         assert f'setValue("{key}"' not in code, (
             f"{key} is being saved again; that tab will start opening on a "
             f"remembered value while the other one does not")
+
+
+def test_the_timelapse_tab_opens_on_cleaned_frames_and_falls_back_to_original():
+    """Bruce, 2026-12-17: the Timelapse tab used to open on Original uncleaned frames. It opens on
+    Cleaned now, and still opens on Original when there are no cleaned frames yet."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    import star_trail_cleanr as S
+    import tempfile
+    cleaned, original = _frames()
+    assert S.TimelapsePanel(cleaned, original_folder=original)._source_cb.currentData() == "cleaned"
+    empty = tempfile.mkdtemp()
+    assert S.TimelapsePanel(empty, original_folder=original)._source_cb.currentData() == "original"
