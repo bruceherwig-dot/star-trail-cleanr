@@ -8926,7 +8926,7 @@ def _fit_combo(cb):
     return cb
 
 
-def _group_heading(text):
+def _group_heading(text, trailing=None):
     """A one-line group heading (small bold label, hairline running to its right) that
     splits the Star Trail tab's settings into Trail look / Cleanup and saving (UI
     preview approved 2026-12-17). One line, because the tab has to stay compact."""
@@ -8935,6 +8935,10 @@ def _group_heading(text):
     lbl.setStyleSheet("font-size: 13px; font-weight: bold; color: #555;")
     line = QFrame(); line.setFrameShape(QFrame.HLine); line.setStyleSheet("color: #c9c9c9;")
     h.addWidget(lbl); h.addWidget(line, 1)
+    if trailing:                                  # small muted note at the right end of the line
+        note = QLabel(trailing)
+        note.setStyleSheet(f"font-size: 13px; color: {MUTED_TEXT};")
+        h.addWidget(note)
     return w
 
 
@@ -10383,7 +10387,9 @@ class StarTrailPanel(QWidget):
 
         # Hot-pixel / colored-speck removal. Composes with Comet mode (the backend runs
         # speck removal on the comet result), so only grayed while a build is running.
-        lay.addWidget(_group_heading("Cleanup and saving"))
+        # The "*will take longer to render" footnote sits at the right end of this heading line
+        # (it was a row of its own above the build button; Bruce, 2026-12-17).
+        lay.addWidget(_group_heading("Cleanup and saving", "*will take longer to render"))
         self._hotpix_chk = QCheckBox("Remove hot pixels && colored specks *")
         self._hotpix_text = self._hotpix_chk.text()
         lay.addWidget(self._hotpix_chk)
@@ -10471,11 +10477,6 @@ class StarTrailPanel(QWidget):
         # so you can't open a half-written file.
         # Build first (the big blue action button, matching the app's hero button),
         # then the grey Open buttons below it.
-        # One footnote for every "*" above, bottom right, just over the build button.
-        _foot = QLabel("*will take longer to render")
-        _foot.setAlignment(Qt.AlignRight)
-        _foot.setStyleSheet(f"font-size: 13px; color: {MUTED_TEXT};")
-        lay.addWidget(_foot)
         self._build_btn = QPushButton("Create Star Trail")
         self._build_btn.setFixedHeight(48)
         self._build_btn.setStyleSheet(_hero_btn_css())
