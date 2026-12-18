@@ -6715,11 +6715,11 @@ class MainWindow(QMainWindow):
         self._mask_msg.setText("")
         self._error_label.setText("")
 
-        # Find first image
-        from modules.frame_list import glob_patterns
-        frames = sorted(set(
-            f for e in glob_patterns() for f in glob.glob(os.path.join(folder, e))
-        ))
+        # The photos, in the order the run uses (numbers in names counted as numbers,
+        # then true capture time). A plain alphabetical sort put stelle-10 and stelle-100
+        # right after stelle-1, so the arrows jumped around a folder with unpadded names.
+        from modules.frame_list import ordered_frame_list_and_gaps
+        frames, _gaps = ordered_frame_list_and_gaps(folder)
         if not frames:
             self._mask_msg.setText("No frames found in the selected folder.")
             return
