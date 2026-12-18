@@ -265,3 +265,35 @@ def test_save_frames_always_saves_every_frame_and_only_growing_trail_is_an_optio
     assert p._each_on() and not p._accum_chk.isChecked()
     p._saveframes_chk.setChecked(False)
     assert not p._each_on()
+
+
+def test_saved_frames_and_growing_trail_follow_the_frame_range():
+    """Bruce, 2026-12-17: 'Using 132 of 446 frames' must save 132, not all 446, and the star
+    trail must come out the same as without saving (the range is cut once, not twice)."""
+    import shutil
+    import cv2
+    import numpy as np
+    import make_share_clip as M
+    root = Path(tempfile.mkdtemp())
+    try:
+        src = root / "cleaned"
+        src.mkdir()
+        for i in range(40):
+            img = np.full((20, 90, 3), 10, np.uint8)
+            img[10, 2 + 2 * i] = (250, 250, 250)
+            cv2.imwrite(str(src / f"f_{i:02d}.png"), img)
+        saved, acc = root / "saved", root / "acc"
+        M.make_star_trail(str(src), str(root / "a.png"), out_format="tif8", trim_start=2, trim_end=10,
+                          save_frames_dir=str(saved), save_accumulation_dir=str(acc))
+        assert len(list(saved.glob("*.png"))) == 28, "40 frames, 2 cut from the start, 10 from the end"
+        assert sorted(p.name for p in saved.glob("*.png"))[0] == "f_02.png"
+        assert len(list(acc.glob("*.png"))) == 28
+        M.make_star_trail(str(src), str(root / "b.png"), out_format="tif8", trim_start=2, trim_end=10)
+        a = cv2.imread(str(root / "a.tif")) if (root / "a.tif").exists() else cv2.imread(str(root / "a.png"))
+        b = cv2.imread(str(root / "b.tif")) if (root / "b.tif").exists() else cv2.imread(str(root / "b.png"))
+        assert a is not None and b is not None and (a == b).all(), "saving must not change the trail"
+        plain = root / "all"
+        M.make_star_trail(str(src), str(root / "c.png"), out_format="tif8", save_frames_dir=str(plain))
+        assert len(list(plain.glob("*.png"))) == 40, "no range set: every frame, as before"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)

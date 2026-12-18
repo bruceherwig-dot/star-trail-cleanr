@@ -829,11 +829,26 @@ def _frames_already_in(folder):
         return False
 
 
-def save_plain_frames(src_dir, out_dir):
-    """Copy every frame of `src_dir` into `out_dir` unchanged (Save frames to a folder,
-    with Gap Fill off). Never touches `src_dir`. Returns how many were copied."""
+def frames_in_range(folder, trim_start=0, trim_end=0):
+    """The frames the Frame Range slider shows as "Using N of M": every frame in `folder`
+    (no test-shot skip, the slider's total counts them) with `trim_start` cut off the front
+    and `trim_end` off the back. None when no range is set (use every frame as before) or
+    when the range would leave fewer than MIN_FRAMES_SHOWN. Saved frames and the growing
+    trail use this, so "Using 132 of 446" saves 132, not 446 (Bruce, 2026-12-17)."""
+    ts, te = max(0, int(trim_start or 0)), max(0, int(trim_end or 0))
+    if not ts and not te:
+        return None
+    allf = _all_frames(folder)
+    kept = allf[ts:len(allf) - te] if te else allf[ts:]
+    return kept if len(kept) >= MIN_FRAMES_SHOWN else None
+
+
+def save_plain_frames(src_dir, out_dir, names=None):
+    """Copy every frame of `src_dir` (or just `names`, the Frame Range) into `out_dir`
+    unchanged (Save frames to a folder, with Gap Fill off). Never touches `src_dir`.
+    Returns how many were copied."""
     import shutil
-    names = _all_frames(src_dir)
+    names = list(names) if names is not None else _all_frames(src_dir)
     os.makedirs(out_dir, exist_ok=True)
     done = 0
     for i, nm in enumerate(names):
@@ -848,7 +863,7 @@ def save_plain_frames(src_dir, out_dir):
 
 
 def save_accumulation(frames_dir, out_dir, jpeg_quality=95, comet_tail=0.0, taper=0.0,
-                      thicken_px=0, brightness_stops=0.0, fg=None):
+                      thicken_px=0, brightness_stops=0.0, fg=None, names=None):
     """Save the growing trail: picture N is the star trail made from frames 1 to N, one file
     per frame (like StarStax saving each step). Same names and file type as the frames. It
     follows the look picked on the Star Trail tab, so the pictures are a time-lapse of the
@@ -863,7 +878,8 @@ def save_accumulation(frames_dir, out_dir, jpeg_quality=95, comet_tail=0.0, tape
     and cannot be done one step at a time; see the Star Trail tab's note).
     Reads the frames one at a time and never changes them. Returns how many pictures were
     written."""
-    names = _all_frames(frames_dir)
+    names = _all_frames(frames_dir) if names is None else [
+        x for x in names if os.path.isfile(os.path.join(frames_dir, x))]
     os.makedirs(out_dir, exist_ok=True)
     n = len(names)
     fade = None
@@ -906,14 +922,14 @@ def save_accumulation(frames_dir, out_dir, jpeg_quality=95, comet_tail=0.0, tape
     return done
 
 
-def make_gapfilled_frames(cleaned_dir, out_dir, foreground=None, jpeg_quality=95):
+def make_gapfilled_frames(cleaned_dir, out_dir, foreground=None, jpeg_quality=95, names=None):
     """Gap Fill the CLEANED frames and save each as its own file in `out_dir` (a folder
     the person picked). The cleaned frames are never changed. The star step is sampled on
     pairs spread across the run first (modules.gapfill.sample_step), so every frame gets the
     same number of in-between copies. Motion is tracked on the cleaned neighbours, which
     are free of the trails that confuse the tracker (stelle-100, 2026-12-16)."""
     from modules.gapfill import GapFiller, sample_step
-    names = _all_frames(cleaned_dir)
+    names = list(names) if names is not None else _all_frames(cleaned_dir)
     if len(names) < 2:
         print("  Gap Fill: needs at least two cleaned frames", flush=True)
         return 0
@@ -2109,6 +2125,9 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
         raise SystemExit("GAP_FILL_NEEDS_CLEANED_FRAMES: Gap Fill works on the cleaned frames, "
                          "not on uncleaned originals")
     base = find_workspace(cleaned_dir) or cleaned_dir
+    # The Frame Range: saved frames and the growing trail cover only the frames the slider says
+    # it is using. None = no range set, every frame (as before).
+    sel = frames_in_range(cleaned_dir, trim_start, trim_end)
     dest = None
     if save_frames_dir:
         dest = os.path.abspath(save_frames_dir)
@@ -2127,17 +2146,17 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
         if gap_fill and dest is None:
             dest = scratch = tempfile.mkdtemp(prefix="gapfill_scratch_", dir=base)
         t0 = time.time()
-        expected = len(_all_frames(cleaned_dir))
+        expected = len(sel) if sel is not None else len(_all_frames(cleaned_dir))
         if gap_fill:
             fg = None
             ws = find_workspace(cleaned_dir)
             if ws and os.path.isfile(os.path.join(ws, "foreground_mask.png")):
                 fg = os.path.join(ws, "foreground_mask.png")
-            saved = make_gapfilled_frames(cleaned_dir, dest, fg)
+            saved = make_gapfilled_frames(cleaned_dir, dest, fg, names=sel)
             print(f"  gap fill phase: {time.time() - t0:.0f}s", flush=True)
             stack_dir, match = dest, None
         elif save_frames_dir:
-            saved = save_plain_frames(cleaned_dir, dest)
+            saved = save_plain_frames(cleaned_dir, dest, names=sel)
             stack_dir, match = cleaned_dir, match_cleaned
         else:
             saved, stack_dir, match = expected, cleaned_dir, match_cleaned
@@ -2146,7 +2165,7 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
             if stack_dir == dest:
                 # A folder that held frames from an earlier run must not leak into this
                 # star trail: stack only the frames just written.
-                wrote = [n for n in _all_frames(cleaned_dir)
+                wrote = [n for n in (sel if sel is not None else _all_frames(cleaned_dir))
                          if os.path.isfile(os.path.join(dest, n))]
                 if len(_all_frames(dest)) != len(wrote):
                     stack_scratch = tempfile.mkdtemp(prefix="stack_scratch_", dir=base)
@@ -2167,11 +2186,15 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
                 _fg_acc = None
             done = save_accumulation(stack_dir, acc_dir, comet_tail=comet_tail, taper=taper,
                                      thicken_px=thicken_px, brightness_stops=brightness_stops,
-                                     fg=_fg_acc)
+                                     fg=_fg_acc, names=sel)
             _report_saved(done, len(_all_frames(stack_dir)), "growing-trail pictures")
+        # The saved frames are already cut to the Frame Range, so the star trail must not
+        # cut it a second time.
+        _cut = sel is not None and stack_dir != cleaned_dir
         return _make_star_trail(stack_dir, out_path, None, comet_tail, thicken_px,
                                 remove_hotpix, reverse, match, out_format,
-                                trim_start, trim_end, brightness_stops, taper, smooth_px,
+                                0 if _cut else trim_start, 0 if _cut else trim_end,
+                                brightness_stops, taper, smooth_px,
                                 workspace_from=cleaned_dir)
     finally:
         for _d in (scratch, stack_scratch):
