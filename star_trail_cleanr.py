@@ -10785,10 +10785,14 @@ class StarTrailPanel(QWidget):
         if _hit:
             box = QMessageBox(self)
             box.setIcon(QMessageBox.Question)
-            box.setWindowTitle("Folder already has frames")
-            box.setText("That folder already holds frames. Replace the ones with the same names?")
-            yes = box.addButton("Replace them", QMessageBox.AcceptRole)
-            box.addButton("Cancel", QMessageBox.RejectRole)
+            box.setWindowTitle("Star Trail CleanR")       # same title as the other notices
+            box.setText("That folder already holds frames")
+            box.setInformativeText(
+                "Replace the ones with the same names, or go back and pick a different folder "
+                "with Browse.")
+            yes = box.addButton("Replace Them", QMessageBox.AcceptRole)
+            back = box.addButton("Go Back", QMessageBox.RejectRole)
+            box.setDefaultButton(back)
             box.exec()
             if box.clickedButton() is not yes:
                 return False
