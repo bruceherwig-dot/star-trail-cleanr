@@ -10814,6 +10814,7 @@ class StarTrailPanel(QWidget):
         self._build_cancelled = False
         self._out_tail = []          # fresh output tail for this build
         self._build_btn.setText("Stop")
+        self._sync_ready_state()          # hides the Open buttons while building
         # The bar carries the status text inside it, so the tab grows by one slim bar instead of
         # a bar plus a line (a short screen squeezed the window and piled the picture on the
         # controls, 12-16).
@@ -11009,11 +11010,15 @@ class StarTrailPanel(QWidget):
         (the panel calls it while it is still being built) and while a build is running
         (the button then says Stop and is left alone)."""
         have = bool(getattr(self, "_builds", None)) and not self._ph.isVisibleTo(self)
+        btn = getattr(self, "_build_btn", None)
+        # The Open buttons step aside while a new trail is being made (the progress bar needs
+        # the room, and everything is locked then anyway): with both showing, the tab was
+        # taller than a laptop window and the caption piled onto the picture (Bruce, 12-17).
+        _running = btn is not None and btn.text() == "Stop"
         for name in ("_open_row_w",):
             w = getattr(self, name, None)
             if w is not None:
-                w.setVisible(have)
-        btn = getattr(self, "_build_btn", None)
+                w.setVisible(have and not _running)
         if btn is not None and btn.text() != "Stop":
             btn.setText("Create Another Star Trail" if have else "Create Star Trail")
 

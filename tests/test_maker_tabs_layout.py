@@ -281,3 +281,35 @@ def test_star_trail_tab_with_a_finished_trail_fits_a_laptop_screen():
     h_many = many.layout().sizeHint().height()
     assert h_one <= 770, f"one finished trail: tab needs {h_one} px"
     assert h_many <= 780, f"several trails (with the filename caption): tab needs {h_many} px"
+
+
+def test_star_trail_tab_while_building_still_fits_a_laptop_screen():
+    """While a trail is being built the progress bar appears. With the Open buttons still
+    showing the tab needed 806 px and the caption piled onto the picture (Bruce, 2026-12-17).
+    The buttons step aside while building and come back after."""
+    import cv2
+    import numpy as np
+    import star_trail_cleanr as S
+    _app()
+    td = tempfile.mkdtemp()
+    for i in range(30):
+        _jpg(Path(td) / f"IMG_{i:03d}.jpg")
+    ws = os.path.dirname(S.workspace_path(td, "x", create=True))
+    star = os.path.join(ws, "STC_cleaned_star_trail.jpg")
+    for n in ("STC_cleaned_star_trail", "STC_star_trail_plain_cleaned_2", "STC_star_trail_plain_cleaned_3"):
+        cv2.imwrite(os.path.join(ws, n + ".jpg"), np.full((400, 600, 3), 60, np.uint8))
+    p = S.StarTrailPanel(td, star, original_folder=None)
+    p._refresh_builds(select_newest=True)
+    p._mode_taper.setChecked(True)
+    assert not p._open_row_w.isHidden()
+    p._build_btn.setText("Stop")
+    p._sync_ready_state()
+    p._bar.setTextVisible(True)
+    p._bar.setVisible(True)
+    assert p._open_row_w.isHidden(), "the Open buttons must step aside while building"
+    h = p.layout().sizeHint().height()
+    assert h <= 780, f"building: tab needs {h} px"
+    p._build_btn.setText("Create Star Trail")
+    p._bar.setVisible(False)
+    p._sync_ready_state()
+    assert not p._open_row_w.isHidden(), "the Open buttons come back when the build ends"
