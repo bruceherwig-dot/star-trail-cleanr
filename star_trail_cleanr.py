@@ -10522,11 +10522,17 @@ class StarTrailPanel(QWidget):
             # Two different reasons, said apart: the box is ticked now, or the cleaning
             # run already applied it. (It used to say "already filled" the moment the box
             # was ticked, which read as if it had already happened.)
+            # Said WHY, not just that (Bruce, 2026-12-17: "doesn't explain why"): both join the
+            # dots of a trail into a line, so Gap Fill makes Smooth & Thicken redundant.
             if self._gapfill_chk.isChecked():
-                self._smooth_note.setText("Off while Gap Fill is on")
+                self._smooth_note.setText("Gap Fill already does this")
             else:
                 self._smooth_note.setText("Gap Fill was already applied while cleaning")
+            self._smooth_note.setToolTip(
+                "Smooth & Thicken joins the dots of each trail into one soft line. Gap Fill\n"
+                "already does that, so Smooth & Thicken is switched off while Gap Fill is used.")
         else:
+            self._smooth_note.setToolTip("")
             if self._smooth_prev_idx is not None:
                 self._size_cb.setCurrentIndex(self._smooth_prev_idx)
                 self._smooth_prev_idx = None
