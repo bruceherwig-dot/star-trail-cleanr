@@ -2,6 +2,20 @@
 
 ---
 
+## v3.22-beta
+This is a stability release. It fixes several cases where cleaning did more or less than it should, and it keeps your 16-bit pictures 16-bit all the way to the end.
+
+- **Fixed: Comet and Fading Ends now keep 16-bit photos at full quality.** They used to turn your 16-bit frames into 8-bit while building the picture. Normal star trails already kept the full depth.
+- **Fixed: detections the cleaning step had already thrown out were still being repaired.** A small streak that was rejected as a false alarm could still get patched, changing sky that had nothing wrong with it. Only the detections that are kept are repaired now.
+- **Fixed: a small trail next to a much longer one could be thrown away as a fixed object.** The check for static things like buildings and fence posts measured overlap against a cut-down piece of the neighbouring frame, so a small detection inside a long one looked like a perfect match. It now measures against the whole shape. A real fixed object is still removed.
+- **Fixed: a batch could be larger than the memory limit allows.** A short last batch was folded into the one before it, so a limit of 20 frames could run 22. Batches are now split evenly and never go over the limit. No batch is ever smaller than 3 frames.
+- **Changed: 16-bit repair now compares brightness on the right scale.** The repair step used limits written for 8-bit pictures. In a clean test scene the old limits wiped out bright stars under a repaired trail. On real photos I could not make it happen, so you may not see a difference. Nothing changed on the real frames I checked.
+- **Privacy note in the README now matches the app.** For a photo the app cannot read, an opted-in crash report can include that one photo's file name, never where it is stored.
+- **New: the smoke tests also run on Windows before every release.** Three Windows-only test failures had only shown up after a release was already started.
+- **Smoke tests:** 1,066 passing.
+
+---
+
 ## v3.21-beta
 This release tidies the main page and the Star Trail, Timelapse and finish screens, gives the window a white look on Mac and Windows, and fixes a few cases where a stopped run or a crash report said the wrong thing.
 
