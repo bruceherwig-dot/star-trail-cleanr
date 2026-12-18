@@ -10764,14 +10764,15 @@ class StarTrailPanel(QWidget):
             # Bruce, 2026-12-17: Normal, nothing changed, no growing trail: the saved frames would
             # just be duplicates of the photos already on disk. Say so before wasting the time.
             box = QMessageBox(self)
-            box.setIcon(QMessageBox.Question)
-            box.setWindowTitle("Save frames")
+            box.setWindowTitle("Star Trail CleanR")       # same title and icon as the other notices
+            box.setIcon(QMessageBox.Warning)
             box.setText("These frames will be duplicates")
             box.setInformativeText(
                 "Nothing is changing them, so you'll get the same photos you already have. "
                 "Pick a style, or tick Growing trail.")
             go = box.addButton("Save Anyway", QMessageBox.AcceptRole)
-            box.addButton("Go Back", QMessageBox.RejectRole)
+            back = box.addButton("Go Back", QMessageBox.RejectRole)
+            box.setDefaultButton(back)
             box.exec()
             if box.clickedButton() is not go:
                 return False
