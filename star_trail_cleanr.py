@@ -10000,6 +10000,28 @@ class _ElasticPicture(QLabel):
         p.end()
 
 
+def time_left_text(elapsed, percent, plan_total):
+    """The "about 2m left" shown beside the Star Trail tab's running timer.
+    Francesco Gerardi (2026-12-18) liked knowing the time left for the whole run with Gap Fill and
+    hot pixel removal ticked. Early on there is too little progress to trust, so it leans on the
+    remembered step times (plan_total); once the bar is 10 percent along it uses the real pace.
+    It rounds UP and says "about", so a run finishes early rather than late."""
+    if percent >= 100:
+        return ""
+    if percent >= 10 and elapsed >= 8:
+        est_total = elapsed * 100.0 / percent
+    else:
+        est_total = float(plan_total or 0)
+    left = est_total - elapsed
+    if est_total <= 0:
+        return ""
+    if left < 8:
+        return "almost done"
+    if left < 60:
+        return "about %ds left" % (-(-int(left) // 10) * 10)
+    return "about %dm left" % (-(-int(left) // 60))
+
+
 class StarTrailPanel(QWidget):
     """The Star Trail tab inside CreatorWindow, opened when a clean finishes.
 
@@ -10610,8 +10632,10 @@ class StarTrailPanel(QWidget):
         self._spin_idx = (self._spin_idx + 1) % len(chars)
         elapsed = int(time.time() - getattr(self, "_build_started", time.time()))
         t = f"{elapsed // 60}m {elapsed % 60}s" if elapsed >= 60 else f"{elapsed}s"
+        left = time_left_text(elapsed, self._bar.value(), getattr(self, "_plan_total", 0))
         self._bar.setFormat(
-            f"{chars[self._spin_idx]}  {getattr(self, '_phase_text', 'Building…')}  {t}")
+            f"{chars[self._spin_idx]}  {getattr(self, '_phase_text', 'Building…')}  {t}"
+            + (f"  ·  {left}" if left else ""))
 
     def _open_star(self):
         """Open the star trail picture shown in the preview in the system's viewer."""
@@ -10887,21 +10911,30 @@ class StarTrailPanel(QWidget):
         # Smoothing makes the stack phase far longer, so it keeps its own measured time
         # (and a frame-count based first guess), or one number would pace both.
         self._stack_key = "stack_smooth" if smooth > 0 else "stack"
-        _first_guess = (0.5 * max(1, getattr(self, "_seq_used", 0)) if smooth > 0 else 7.0)
-        plan = [("stack", float(saved_secs.get(self._stack_key, _first_guess)))]
         _nfr = max(1, getattr(self, "_seq_used", 0))
+        _first_guess = (0.5 * _nfr if smooth > 0 else 7.0)
+
+        def _est(key, default):
+            # Remembered time PER FRAME times this run's frame count, so a step timed on 700
+            # frames does not overstate a 126-frame run. Older saved totals still work.
+            pf = saved_secs.get(key + "_pf")
+            if pf:
+                return float(pf) * _nfr
+            return float(saved_secs.get(key, default))
+        plan = [("stack", _est(self._stack_key, _first_guess))]
         _before = []
         if self._gapfill_chk.isChecked():
-            _before.append(("gapfill", float(saved_secs.get("gapfill", 7.0 * _nfr))))
+            _before.append(("gapfill", _est("gapfill", 7.0 * _nfr)))
         if self._saveframes_chk.isChecked():
             if self._each_on() and not self._gapfill_chk.isChecked():
-                _before.append(("save", float(saved_secs.get("save", 0.2 * _nfr))))
+                _before.append(("save", _est("save", 0.2 * _nfr)))
             if self._accum_chk.isChecked():
-                _before.append(("accum", float(saved_secs.get("accum", 1.5 * _nfr))))
+                _before.append(("accum", _est("accum", 1.5 * _nfr)))
         plan = _before + plan
         if self._hotpix_chk.isChecked():
-            plan.append(("hotpix", float(saved_secs.get("hotpix", 150.0))))
+            plan.append(("hotpix", _est("hotpix", 150.0)))
         total_secs = sum(s for _, s in plan) or 1.0
+        self._plan_total = total_secs      # the remembered step times added up, for the time left
         self._phase_bounds, acc = {}, 0.0
         for name, secs in plan:
             lo = acc
@@ -11169,6 +11202,9 @@ class StarTrailPanel(QWidget):
                 except Exception:
                     saved_secs = {}
                 saved_secs.update(self._measured)
+                _nf = max(1, getattr(self, "_seq_used", 0))
+                for _k, _v in self._measured.items():
+                    saved_secs[_k + "_pf"] = float(_v) / _nf       # per-frame, for the time left
                 SETTINGS.setValue("startrail_phase_secs", json.dumps(saved_secs))
             self._bar.setVisible(False)     # hide the bar on finish, like the Timelapse window
             self._star_path = _out          # preview + Open now point at the just-built file

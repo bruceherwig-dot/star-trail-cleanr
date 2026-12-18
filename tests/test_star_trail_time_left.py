@@ -1,0 +1,53 @@
+"""The Star Trail tab shows "about Xm left" beside its running timer (Francesco Gerardi, 2026-12-18).
+It must be sensible with Gap Fill and hot pixel removal ticked, round up, and never lie at the ends."""
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+SRC = (Path(__file__).resolve().parent.parent / "star_trail_cleanr.py").read_text(encoding="utf-8")
+
+
+def _fn():
+    m = re.search(r"def time_left_text\(.*?\n\n\nclass StarTrailPanel", SRC, re.S)
+    ns = {}
+    exec(m.group(0).rsplit("\n\n\nclass StarTrailPanel", 1)[0], ns)
+    return ns["time_left_text"]
+
+
+def test_early_on_it_uses_the_remembered_step_times():
+    f = _fn()
+    # a short remembered build is nearly done almost at once
+    assert f(2, 0, 7) == "almost done"
+    assert f(2, 0, 30) == "about 30s left"
+    # Gap Fill + hot pixels ticked: remembered 150 s + 350 s = 500 s, 20 s in
+    assert f(20, 3, 500) == "about 8m left"
+
+
+def test_later_it_follows_the_real_pace():
+    f = _fn()
+    # 60 s in and 50 percent along means 120 s in all, 60 s left
+    assert f(60, 50, 9999) == "about 1m left"
+    # 100 s in and 25 percent along means 400 s in all, 300 s left
+    assert f(100, 25, 9999) == "about 5m left"
+
+
+def test_it_rounds_up_and_says_almost_done_at_the_end():
+    f = _fn()
+    assert f(61, 50, 0) == "about 2m left"      # 61 s left rounds UP
+    assert f(115, 95, 0) == "almost done"
+    assert f(30, 100, 50) == ""
+
+
+def test_it_is_wired_into_the_running_timer():
+    assert "time_left_text(elapsed, self._bar.value()" in SRC
+    assert "self._plan_total = total_secs" in SRC
+
+
+def test_remembered_step_times_are_per_frame_for_gap_fill_hot_pixels_and_the_rest():
+    """A step timed on 700 frames must not overstate a 126-frame run, so each phase is
+    remembered per frame and every ticked step (Gap Fill, saved frames, growing trail,
+    hot pixels, the stack itself) is scaled by this run's frame count."""
+    assert 'saved_secs[_k + "_pf"] = float(_v) / _nf' in SRC
+    for key in ('_est(self._stack_key,', '_est("gapfill",', '_est("save",', '_est("accum",', '_est("hotpix",'):
+        assert key in SRC, key
