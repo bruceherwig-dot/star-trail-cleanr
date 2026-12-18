@@ -14,7 +14,7 @@ This release tidies the main page and the Star Trail, Timelapse and finish scree
 - **Fixed: stopping at an unreadable photo said "Cleaning Complete".** It now says "Run Stopped" with an orange bar showing how many frames were cleaned.
 - **Fixed: Gap Fill is switched off when your source is the original photos.** It works on cleaned frames only, and the tab says so instead of building a wrong stack.
 - **Safer crash reports.** The unreadable-photo report no longer carries your folder path, and a crash report no longer carries folder names.
-- **Smoke tests:** 1,044 passing.
+- **Smoke tests:** 1,045 passing.
 
 ---
 

@@ -104,11 +104,24 @@ def test_the_crash_report_reader_text_never_carries_the_folder_path():
             fp = root / name
             r = robust_imread_diag(str(fp), cv2.IMREAD_UNCHANGED)
             raw = str(r[1] if isinstance(r, tuple) else r)
-            assert str(root) in raw or os.path.realpath(str(root)) in raw or name == "x", \
-                "setup: the raw reader text should quote the path for this case"
             clean = A._scrub_paths_from_diag(fp, raw)
             assert str(root) not in clean and os.path.realpath(str(root)) not in clean
             assert "jane_smith_photos" not in clean, "no folder name may survive"
             assert name in clean, "the file name stays, for triage"
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def test_a_windows_style_short_folder_form_is_scrubbed_too():
+    """On Windows the reader text can quote the folder in its short 8.3 form, which is
+    not the form the app holds for the same folder (found when the Windows build's test
+    gate failed on v3.21-beta, 2026-12-17). Nothing path-shaped may survive."""
+    import astro_clean_v5 as A
+    fp = Path("/data/jane_smith_photos/IMG_0001.tif")
+    for raw in ("cannot identify image file 'C:\\Users\\JANE~1\\AppData\\Local\\Temp\\tmp9\\IMG_0001.tif'",
+                "imread_('c:/users/jane_smith/pictures/trip/IMG_0001.tif'): can't read header",
+                "error in /Users/jane/Pictures/Lighthouse/IMG_0001.tif at byte 12"):
+        clean = A._scrub_paths_from_diag(fp, raw)
+        for leak in ("JANE", "jane", "Users", "users", "Pictures", "pictures", "AppData", "Lighthouse"):
+            assert leak not in clean, f"{leak!r} survived in: {clean}"
+        assert "IMG_0001.tif" in clean, "the file name stays, for triage"

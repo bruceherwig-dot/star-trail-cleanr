@@ -341,6 +341,12 @@ def _scrub_paths_from_diag(fp, diag):
                 text = text.replace(variant, "...")
     except Exception:
         pass
+    # Anything path-shaped that is still here (Windows can quote the same folder in a short
+    # 8.3 form such as C:\Users\RUNNER~1\..., or in another casing) is cut down to its
+    # last piece, so a folder name never reaches a crash report whatever form it is in.
+    import re
+    text = re.sub(r"(?:[A-Za-z]:[\\/]|/)(?:[^\s'\"<>|*?/\\]+[\\/])+([^\s'\"<>|*?/\\]*)",
+                  r"\1", text)
     return text
 
 
