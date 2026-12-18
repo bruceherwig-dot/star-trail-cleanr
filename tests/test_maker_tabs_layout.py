@@ -49,16 +49,15 @@ def _star_panel(with_build):
 def test_star_trail_says_it_is_ready_when_a_build_exists():
     _app()
     p = _star_panel(True)
-    assert not p._ready_bar.isHidden(), "the ready bar is shown"
-    assert p._ready_bar.text() == "Your star trail is ready"
-    assert not p._open_row_w.isHidden() and not p._diff_heading.isHidden()
+    assert not hasattr(p, "_ready_bar"), "the green 'ready' bar was removed (picture + buttons say it)"
+    assert not p._open_row_w.isHidden()
     assert p._build_btn.text() == "Create Another Star Trail"
 
 
 def test_star_trail_reads_as_before_with_no_build():
     _app()
     p = _star_panel(False)
-    assert p._ready_bar.isHidden() and p._open_row_w.isHidden() and p._diff_heading.isHidden()
+    assert p._open_row_w.isHidden()
     assert p._build_btn.text() == "Create Star Trail"
 
 
@@ -210,7 +209,7 @@ def test_star_trail_build_puts_its_status_in_the_bar_and_hides_the_ready_banner(
     src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
     a = src.index("class StarTrailPanel(QWidget):")
     body = src[a:src.index("\nclass ", a + 10)]
-    assert "self._ready_bar.setVisible(False)\n        self._status_lbl.setVisible(False)" in body
+    assert "self._status_lbl.setVisible(False)" in body
     assert "self._bar.setFormat(" in body
     p._spin_idx = 0
     p._tick_spinner()
@@ -255,3 +254,30 @@ def test_the_preview_pictures_carry_no_tooltip():
     assert t._poster.toolTip() == ""
     p = _star_panel(True)
     assert p._thumb.toolTip() == ""
+
+
+def test_star_trail_tab_with_a_finished_trail_fits_a_laptop_screen():
+    """The tab was only ever measured EMPTY (754 px). With a star trail showing it needed 891 px,
+    more than 90% of a laptop screen, so the window squeezed and the caption and Open buttons
+    drew over the picture (Bruce's screenshot, 2026-12-17). Measure it the way people see it:
+    one finished trail, and several to page through (which adds the filename caption)."""
+    import cv2
+    import numpy as np
+    import star_trail_cleanr as S
+    _app()
+    td = tempfile.mkdtemp()
+    for i in range(30):
+        _jpg(Path(td) / f"IMG_{i:03d}.jpg")
+    cleaned = Path(td)
+    ws = os.path.dirname(S.workspace_path(str(cleaned), "x", create=True))
+    star = os.path.join(ws, "STC_cleaned_star_trail.jpg")
+    cv2.imwrite(star, np.full((400, 600, 3), 60, np.uint8))
+    one = S.StarTrailPanel(str(cleaned), star, original_folder=None)
+    one._refresh_builds(select_newest=True)
+    h_one = one.layout().sizeHint().height()
+    cv2.imwrite(os.path.join(ws, "STC_star_trail_plain_cleaned_2.jpg"), np.full((400, 600, 3), 60, np.uint8))
+    many = S.StarTrailPanel(str(cleaned), star, original_folder=None)
+    many._refresh_builds(select_newest=True)
+    h_many = many.layout().sizeHint().height()
+    assert h_one <= 770, f"one finished trail: tab needs {h_one} px"
+    assert h_many <= 780, f"several trails (with the filename caption): tab needs {h_many} px"

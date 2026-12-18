@@ -8878,7 +8878,7 @@ _CREATOR_PANEL_SPACING = 10
 # FIT inside it (KeepAspectRatio): a landscape shot fills the width, a portrait shot centers
 # with side margins. Fixed so a tall portrait can't balloon the window height (which spread
 # the Summary tab into a big empty gap). 3:2 lands exactly at 420x280.
-_PREVIEW_W, _PREVIEW_H = 420, 280
+_PREVIEW_W, _PREVIEW_H = 420, 240
 
 
 def _info_icon(text):
@@ -10043,16 +10043,6 @@ class StarTrailPanel(QWidget):
         self._ph.setFixedSize(_PREVIEW_W, _PREVIEW_H)
         self._ph.setStyleSheet("background: #141414; color: #dcdcdc; border-radius: 6px; "
                                "padding: 16px; font-size: 19px;")
-        # Said once a star trail exists. The run builds one on its own, and nothing on
-        # this tab used to say so: the big blue button read as "you still have to make
-        # one" (Bruce, 2026-12-15). Hidden until there is a build (see _refresh_builds).
-        self._ready_bar = QLabel("Your star trail is ready")
-        self._ready_bar.setAlignment(Qt.AlignCenter)
-        self._ready_bar.setStyleSheet(
-            "background: #e6f4ea; color: #1b6b34; font-weight: bold; font-size: 15px; "
-            "border-radius: 6px; padding: 6px;")
-        self._ready_bar.setVisible(False)
-        lay.addWidget(self._ready_bar)
         self._prev_btn = _make_preview_arrow("‹", lambda: self._step_build(+1))
         self._next_btn = _make_preview_arrow("›", lambda: self._step_build(-1))
         _prow = QHBoxLayout()
@@ -10072,11 +10062,13 @@ class StarTrailPanel(QWidget):
         self._name_lbl.setAlignment(Qt.AlignCenter)
         self._name_lbl.setStyleSheet(f"color: {MUTED_TEXT};")
         self._name_lbl.setVisible(False)
-        lay.addWidget(self._name_lbl)
+        _res = QVBoxLayout(); _res.setSpacing(4); _res.setContentsMargins(0, 0, 0, 0)
+        lay.addLayout(_res)       # caption + Open buttons sit close under the picture
+        _res.addWidget(self._name_lbl)
         self._hint_open = QLabel("Click the image to open")
         self._hint_open.setAlignment(Qt.AlignCenter)
         self._hint_open.setStyleSheet(f"color: {MUTED_TEXT};")
-        lay.addWidget(self._hint_open)
+        _res.addWidget(self._hint_open)
         # The Open buttons sit right under the finished picture (hidden until a star
         # trail exists), and the settings below make a DIFFERENT one.
         self._open_img_btn = QPushButton("Open Star Trail Image")
@@ -10088,14 +10080,11 @@ class StarTrailPanel(QWidget):
         _open_row.setContentsMargins(0, 0, 0, 0)
         _open_row.addStretch(1)
         for b in (self._open_img_btn, self._open_dir_btn):
-            b.setFixedHeight(34)
+            b.setFixedHeight(30)
             b.setStyleSheet(_secondary_btn_css())
             _open_row.addWidget(b)
         _open_row.addStretch(1)
-        lay.addWidget(self._open_row_w)
-        self._diff_heading = _settings_heading("Create another star trail")
-        self._diff_heading.setStyleSheet("font-size: 15px; font-weight: bold; padding-top: 0px;")
-        lay.addWidget(self._diff_heading)
+        _res.addWidget(self._open_row_w)
         self._builds = []
         self._build_idx = 0
         self._refresh_builds()
@@ -10825,10 +10814,9 @@ class StarTrailPanel(QWidget):
         self._build_cancelled = False
         self._out_tail = []          # fresh output tail for this build
         self._build_btn.setText("Stop")
-        # The bar carries the status text inside it, and the "ready" banner steps aside while
-        # a new trail is made, so the tab grows by one slim bar instead of a bar plus a line
-        # (a short screen squeezed the window and piled the picture on the controls, 12-16).
-        self._ready_bar.setVisible(False)
+        # The bar carries the status text inside it, so the tab grows by one slim bar instead of
+        # a bar plus a line (a short screen squeezed the window and piled the picture on the
+        # controls, 12-16).
         self._status_lbl.setVisible(False)
         self._bar.setTextVisible(True)
         self._bar.setAlignment(Qt.AlignCenter)
@@ -11004,9 +10992,11 @@ class StarTrailPanel(QWidget):
             self._name_lbl.show()
             self._hint_open.hide()
         else:
+            # No hint line: the Open Star Trail Image button sits right under the picture, and
+            # with a trail showing the tab was 137 px taller than empty, enough to squeeze the
+            # caption and buttons over the picture on a shorter screen (Bruce, 2026-12-17).
             self._name_lbl.hide()
-            self._hint_open.setText("Click the image to open")
-            self._hint_open.show()
+            self._hint_open.hide()
         self._prev_btn.setEnabled(self._build_idx < len(self._builds) - 1)
         self._next_btn.setEnabled(self._build_idx > 0)
         self._sync_ready_state()
@@ -11019,7 +11009,7 @@ class StarTrailPanel(QWidget):
         (the panel calls it while it is still being built) and while a build is running
         (the button then says Stop and is left alone)."""
         have = bool(getattr(self, "_builds", None)) and not self._ph.isVisibleTo(self)
-        for name in ("_ready_bar", "_open_row_w", "_diff_heading"):
+        for name in ("_open_row_w",):
             w = getattr(self, name, None)
             if w is not None:
                 w.setVisible(have)
