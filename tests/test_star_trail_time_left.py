@@ -69,3 +69,29 @@ def test_the_two_blue_setup_buttons_keep_a_margin_around_their_words():
         assert "padding: 0 18px" in block and "font-size: 20px" in block, name
     assert "btn_row.addWidget(self._setup_open_btn, 3)" in SRC
     assert "btn_row.addWidget(self._setup_timelapse_btn, 3)" in SRC
+
+
+def test_leftover_scratch_folders_are_purged_but_nothing_else():
+    """A Stop kills the builder before it can tidy up (Bruce, 2026-12-18). Only our exact scratch
+    folder names go; a person's own folders and files stay."""
+    import os
+    import tempfile
+    m = re.search(r"def purge_scratch_folders\(.*?\n\n\ndef time_left_text", SRC, re.S)
+    ns = {"os": os}
+    exec(m.group(0).rsplit("\n\n\ndef time_left_text", 1)[0], ns)
+    d = tempfile.mkdtemp()
+    keep = ["gapfill_scratch", "gapfill_scratch_toolongname123", "my_stack_scratch_abcd1234",
+            "photos", "STC_star_trail_comet.jpg"]
+    gone = ["gapfill_scratch_pqeock82", "stack_scratch_7if09dbx", "gapfill_scratch_zgyu59ty"]
+    for n in keep[:4] + gone:
+        os.makedirs(os.path.join(d, n))
+        open(os.path.join(d, n, "1.jpg"), "w").write("x")
+    open(os.path.join(d, keep[4]), "w").write("x")
+    assert ns["purge_scratch_folders"](d) == 3
+    assert sorted(os.listdir(d)) == sorted(keep)
+    assert ns["purge_scratch_folders"]("/no/such/folder") == 0
+
+
+def test_scratch_is_purged_on_finish_or_stop_on_close_and_before_a_new_build():
+    # a Stop kills the builder, which fires the finish handler, so three calls cover all four cases
+    assert SRC.count("self._purge_scratch()") >= 3

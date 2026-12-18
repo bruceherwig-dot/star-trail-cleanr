@@ -233,3 +233,23 @@ def test_the_time_estimate_counts_gap_fill_and_does_not_save_it():
     assert "else _gap_fill_spf" in gui, "and falls back to the model only if nothing was measured"
     # 20 MP frame, machine like the measured one: about 3.6 s a frame, 13 min over 222
     assert abs(0.18 * 20 - 3.6) < 0.01 and 12.5 < 222 * 3.6 / 60 < 14
+
+
+def test_the_star_step_looks_at_the_sky_only_never_the_foreground():
+    """Bruce, 2026-12-18 (Jackson set): car tail lights and a flashlight in the painted foreground
+    are star-sized bright dots that move on their own. They must not set the star step."""
+    h, w = 240, 320
+    pts = _stars(h, w, 70)
+    im = _frame(h, w, pts, dx=0.0, seed=1)
+    flow = np.zeros((h, w, 2), np.float32)
+    flow[..., 0] = 1.0                       # the stars move one pixel
+    ground = np.zeros((h, w), bool)
+    ground[190:, :] = True                   # the foreground is the bottom of the picture
+    for k in range(12):                      # twelve tail lights in the foreground, moving 30 px
+        y, x = 200 + 3 * (k % 4), 20 + 24 * k
+        im[y - 2:y + 3, x - 2:x + 3] = 255
+        flow[y - 3:y + 4, x - 3:x + 4, 0] = 30.0
+    wrong, _ = G.pair_step_px(flow, im)
+    right, _ = G.pair_step_px(flow, im, ground)
+    assert wrong is not None and wrong > 10, wrong        # without the mask the lights win
+    assert right is not None and right < 3, right          # with it only the stars count

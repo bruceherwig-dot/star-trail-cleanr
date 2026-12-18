@@ -79,7 +79,7 @@ def between_count(step_px):
     return int(min(max(n, 0), MAX_BETWEEN))
 
 
-def pair_step_px(flow, nxt):
+def pair_step_px(flow, nxt, ground=None):
     """(step, magnitude): the 90th percentile of how far the stars moved in this pair
     of frames, and the per-pixel motion size. `step` is None when too few stars could
     be followed to say. Only star-sized bright dots count (STAR_MAX_AREA pixels or less in
@@ -95,6 +95,11 @@ def pair_step_px(flow, nxt):
                        interpolation=cv2.INTER_AREA)
     sky = cv2.resize(cv2.GaussianBlur(small, (0, 0), 4), (w, h), interpolation=cv2.INTER_LINEAR)
     bright = ((t >= 90) & (t.astype(np.float32) > sky + 40.0)).astype(np.uint8)
+    if ground is not None and getattr(ground, "shape", None) == bright.shape:
+        # Only the SKY is looked at (Bruce, 2026-12-18, Jackson set): a car's tail light or
+        # a flashlight in the painted foreground is a star-sized bright dot that moves on its
+        # own, and counting it inflated the star step and drew wobbly extra copies.
+        bright[ground] = 0
     n, labels, stats, _ = cv2.connectedComponentsWithStats(bright)
     # One value per star-sized dot (its average motion), then the 90th percentile over
     # the dots, so a flapping flag's many small fringe bits cannot outvote the stars.
@@ -108,7 +113,7 @@ def pair_step_px(flow, nxt):
     return float(np.percentile(per_dot, 90)), mag
 
 
-def sample_step(n_frames, load, pairs=SAMPLE_PAIRS):
+def sample_step(n_frames, load, pairs=SAMPLE_PAIRS, ground=None):
     """One star step for a whole run: the median of the step measured on `pairs` frame
     pairs spread evenly from the 5% to the 95% point of the run. `load(i)` returns frame
     i (or None). None when too few pairs could be measured. Done once, before any frame
@@ -122,7 +127,7 @@ def sample_step(n_frames, load, pairs=SAMPLE_PAIRS):
         a, b = load(i), load(i + 1)
         if a is None or b is None or a.shape != b.shape:
             continue
-        step, _ = pair_step_px(pair_flow(a, b), b)
+        step, _ = pair_step_px(pair_flow(a, b), b, ground)
         if step is not None:
             steps.append(step)
     return float(np.median(steps)) if len(steps) >= 3 else None
@@ -229,7 +234,7 @@ class GapFiller:
                     return frame
             with step_timer.step("gapfill.flow"):
                 flow = pair_flow(ref_a, ref_b)
-                step, mag = pair_step_px(flow, ref_b)
+                step, mag = pair_step_px(flow, ref_b, ground)
             if self.locked_step is not None:
                 step = self.locked_step
             if step is None:

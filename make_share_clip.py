@@ -1018,7 +1018,7 @@ def make_gapfilled_frames(cleaned_dir, out_dir, foreground=None, jpeg_quality=95
         m = robust_imread(foreground, cv2.IMREAD_GRAYSCALE)
         if m is not None and first is not None and m.shape[:2] == first.shape[:2]:
             ground = m > 0
-    step = sample_step(len(names), load)
+    step = sample_step(len(names), load, ground=ground)     # the sky only, never the foreground
     print(f"  Gap Fill: star step {step if step is None else round(step, 2)} px "
           f"(sampled across the run)", flush=True)
     gf = GapFiller(available_bytes=_available_bytes, locked_step=step)

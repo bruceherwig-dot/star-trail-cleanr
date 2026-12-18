@@ -10008,6 +10008,28 @@ class _ElasticPicture(QLabel):
         p.end()
 
 
+def purge_scratch_folders(folder):
+    """Delete our own leftover scratch folders from `folder`. The star trail builder works in
+    folders named gapfill_scratch_XXXXXXXX and stack_scratch_XXXXXXXX (random 8 letters or digits)
+    next to its output; it removes them itself when it finishes, but a Stop kills it first, so
+    they piled up (Bruce, 2026-12-18: three left behind, about 145 MB). Only exact matches of
+    those names are removed, and only real folders (never a link). Returns how many went."""
+    import re as _re
+    import shutil as _sh
+    gone = 0
+    try:
+        for nm in os.listdir(folder or ""):
+            if not _re.fullmatch(r"(gapfill|stack)_scratch_[A-Za-z0-9_]{8}", nm):
+                continue
+            full = os.path.join(folder, nm)
+            if os.path.isdir(full) and not os.path.islink(full):
+                _sh.rmtree(full, ignore_errors=True)
+                gone += 1
+    except OSError:
+        pass
+    return gone
+
+
 def time_left_text(elapsed, percent, plan_total):
     """The "about 2m left" shown beside the Star Trail tab's running timer.
     Francesco Gerardi (2026-12-18) liked knowing the time left for the whole run with Gap Fill and
@@ -10676,6 +10698,12 @@ class StarTrailPanel(QWidget):
         else:
             self._start_build()
 
+    def _purge_scratch(self):
+        """Clear this build's leftover scratch folders (see purge_scratch_folders)."""
+        out = getattr(self, "_pending_out", "") or ""
+        if out:
+            purge_scratch_folders(os.path.dirname(out))
+
     def _stop_build(self):
         """Stop a star trail that is being built: mark it cancelled and kill its process."""
         if self._proc is not None and self._proc.state() != QProcess.NotRunning:
@@ -10862,6 +10890,7 @@ class StarTrailPanel(QWidget):
         taper = self._taper_fraction() if self._mode_taper.isChecked() else 0.0
         smooth = int(self._size_cb.currentData() or 0)
         self._pending_out = self._build_out_path()   # option-named, never overwrites
+        self._purge_scratch()         # leftovers from an earlier Stop or crash
         script = os.path.join(_base, "make_share_clip.py")
         # Stack whichever frames the Source choice points at. The flag name
         # stays --cleaned (it is just the frames folder to the script); output
@@ -11180,6 +11209,7 @@ class StarTrailPanel(QWidget):
         generic message, because "it did not finish" tells a user nothing they
         can act on.
         """
+        self._purge_scratch()                # a Stop kills the builder before it can tidy up
         if getattr(self, "_spin_timer", None) is not None:
             self._spin_timer.stop()          # stop the spinner/timer before final status
         self._build_btn.setText("Create Star Trail")   # leave "Stop"; the sync picks the final wording
@@ -11295,6 +11325,7 @@ class StarTrailPanel(QWidget):
                 pass
             self._proc.kill()
             self._proc.waitForFinished(2000)
+            self._purge_scratch()
 
 
 def _video_poster(path, frac=0.4):
