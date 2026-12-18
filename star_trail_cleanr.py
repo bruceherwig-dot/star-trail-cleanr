@@ -1563,6 +1563,30 @@ def worker_error_message(stderr_text, stdout_lines, returncode=None):
     return real[-1] if real else "unknown error"
 
 
+def plan_batches(total, max_batch):
+    """Split `total` frames into batches of at most `max_batch`, as evenly as possible.
+
+    Returns [(start, size), ...]. The old plan cut equal batches and then folded a tail of
+    fewer than 3 frames into the batch before it, so the memory-aware cap could be exceeded
+    (17 frames with a cap of 5 ran a batch of 7; 362 frames with a cap of 20 ran a batch of
+    22). Spreading the remainder across the batches keeps every batch within the cap and
+    within one frame of the others. The engine refuses a batch of fewer than 3 frames, so
+    that floor wins over the cap in the rare case of a cap below 6."""
+    total, max_batch = int(total), max(1, int(max_batch))
+    if total <= 0:
+        return []
+    n = (total + max_batch - 1) // max_batch
+    if total >= 3 and total // n < 3:
+        n = max(1, total // 3)       # the engine refuses a batch of fewer than 3 frames
+    base, extra = divmod(total, n)
+    out, start = [], 0
+    for i in range(n):
+        size = base + (1 if i < extra else 0)
+        out.append((start, size))
+        start += size
+    return out
+
+
 class CleanerWorker(QThread):
     """Background thread that drives an entire cleaning run, end to end.
 
@@ -2022,11 +2046,9 @@ class CleanerWorker(QThread):
                 self._normalized_depth_count = 0
 
             MAX_BATCH = self.max_batch  # memory-aware cap (20 unless RAM is tight)
-            n_batches = (total + MAX_BATCH - 1) // MAX_BATCH
-            batch_size = (total + n_batches - 1) // n_batches if n_batches else MAX_BATCH
-            starts = list(range(0, total, batch_size))
-            if len(starts) > 1 and (total - starts[-1]) < 3:
-                starts.pop()
+            _plan = plan_batches(total, MAX_BATCH)
+            starts = [_s for _s, _n in _plan]
+            sizes = [_n for _s, _n in _plan]
             n_batches = len(starts)
 
             # One run-log timestamp for the WHOLE run: every batch subprocess is
@@ -2360,10 +2382,7 @@ class CleanerWorker(QThread):
                 # (<3 frames) is merged into the previous one above, so the
                 # final batch must cover everything left or those frames would
                 # be silently dropped -- which happens once batches are small.
-                if i == len(starts) - 1:
-                    this_batch = total - start
-                else:
-                    this_batch = min(batch_size, total - start)
+                this_batch = sizes[i]
                 _log_est("batch_start", i, 0, this_batch, None, None, force=True)
                 # The frame manifest is written AFTER the frame range is applied, so
                 # when the engine reads it, frame 0 of the manifest already IS the

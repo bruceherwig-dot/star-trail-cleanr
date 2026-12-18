@@ -53,7 +53,7 @@ def test_manifest_is_written_after_every_filter():
 def test_manifest_is_written_before_the_batch_plan():
     """Belt and braces: the plan must be computed from the same list, after."""
     write = _pos("write_manifest(_mf.name, frames)")
-    plan = _pos("starts = list(range(0, total, batch_size))")
+    plan = _pos("_plan = plan_batches(total, MAX_BATCH)")
     assert write < plan, "the batch plan must be built from the manifest's list"
 
 
@@ -154,7 +154,7 @@ def test_the_plan_rechecks_the_count_after_every_filter():
     """
     guard = _pos("if total < 3:")
     size_filter = _pos("frames = matching")
-    plan = _pos("starts = list(range(0, total, batch_size))")
+    plan = _pos("_plan = plan_batches(total, MAX_BATCH)")
 
     assert guard > size_filter, (
         "the count must be re-checked AFTER the resolution filter, where it is "

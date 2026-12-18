@@ -107,18 +107,9 @@ def test_gather_frames_includes_raw():
 # ── batch planning + worker slicing stay aligned ──────────────────────────
 
 def _plan(total, max_batch):
-    """Mirror star_trail_cleanr's batch planning and per-batch size exactly
-    (the last batch absorbs the remainder; a sub-3 tail is merged back)."""
-    n_batches = (total + max_batch - 1) // max_batch
-    batch_size = (total + n_batches - 1) // n_batches if n_batches else max_batch
-    starts = list(range(0, total, batch_size))
-    if len(starts) > 1 and (total - starts[-1]) < 3:
-        starts.pop()
-    plan = []
-    for i, s in enumerate(starts):
-        this_batch = (total - s) if i == len(starts) - 1 else min(batch_size, total - s)
-        plan.append((s, this_batch))
-    return plan
+    """The real batch plan the worker uses."""
+    from star_trail_cleanr import plan_batches
+    return plan_batches(total, max_batch)
 
 
 def _make_folder(n_unique, dup_indices):
