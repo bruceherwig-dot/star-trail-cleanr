@@ -5200,7 +5200,9 @@ class MainWindow(QMainWindow):
         _head_row.addWidget(headline)
         _head_row.addStretch(1)
         self._clear_btn = QPushButton("Reset to Defaults")
-        self._clear_btn.setStyleSheet(_outline_btn_css(14))
+        self._clear_btn.setStyleSheet(
+            "QPushButton { color: #6b7280; border: none; font-size: 14px; text-decoration: underline; "
+            "background: transparent; } QPushButton:hover { color: #1a1a1a; }")
         self._clear_btn.setFixedHeight(30)
         self._clear_btn.setCursor(Qt.PointingHandCursor)
         self._clear_btn.setToolTip("Reset this page: folders, mask, frame range and output options "
@@ -5238,7 +5240,7 @@ class MainWindow(QMainWindow):
         step1_row = QHBoxLayout()
         step1_row.setSpacing(12)
         step1 = QLabel(
-            f"<span style='font-size:19pt; font-weight:bold; color:{BRAND_HEADING_BLUE};'>1. Select Folder with Your Star Trail Frames</span>"
+            f"<span style='font-size:19pt; font-weight:bold; color:{BRAND_HEADING_BLUE};'>1. Choose Your Photos</span>"
             f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>(.JPG, .TIF 8/16-bit, .INSP, and RAW)</span>"
         )
         step1.setTextFormat(Qt.RichText)
@@ -5279,72 +5281,9 @@ class MainWindow(QMainWindow):
         layout.addLayout(row_in)
         layout.addSpacing(16)
 
-        # ── Step 2: Select Output ────────────────────────────────────────────
-        step2 = QLabel(
-            f"<span style='font-size:19pt; font-weight:bold; color:{BRAND_HEADING_BLUE};'>2. Select Output Folder</span>"
-            f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>(default: a \u2018Cleaned\u2019 folder inside your originals)</span>"
-        )
-        step2.setTextFormat(Qt.RichText)
-        # Wraps on narrow windows; see the note at Step 1.
-        step2.setWordWrap(True)
-        layout.addWidget(step2)
-
-        row_out = QHBoxLayout()
-        self._output_input = QLineEdit()
-        self._output_input.setPlaceholderText("Auto-fills from input folder")
-        self._output_input.textChanged.connect(self._update_output_open_btn_state)
-        row_out.addWidget(self._output_input, 4)
-        browse_out = QPushButton("Browse\u2026")
-        browse_out.setFixedHeight(34)
-        browse_out.setStyleSheet(_secondary_btn_css())
-        browse_out.clicked.connect(self._browse_output)
-        row_out.addWidget(browse_out, 1)
-        self._output_open_btn = QPushButton("Open Folder")
-        self._output_open_btn.setFixedHeight(34)
-        self._output_open_btn.setStyleSheet(_secondary_btn_css())
-        self._output_open_btn.setEnabled(False)
-        self._output_open_btn.clicked.connect(self._open_setup_output_folder)
-        row_out.addWidget(self._output_open_btn, 1)
-        layout.addLayout(row_out)
-        layout.addSpacing(16)
-
-        # ── Step 3: Foreground Mask ──────────────────────────────────────────
-        step3 = QLabel(
-            f"<span style='font-size:19pt; font-weight:bold; color:{BRAND_HEADING_BLUE};'>3. Create Foreground Mask</span>"
-            f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>Not required, but helpful: keeps the AI focused on the sky</span>"
-        )
-        step3.setTextFormat(Qt.RichText)
-        # Wraps on narrow windows; see the note at Step 1.
-        step3.setWordWrap(True)
-        layout.addWidget(step3)
-
-        mask_row = QHBoxLayout()
-        self._mask_btn = QPushButton("Create Mask\u2026")
-        self._mask_btn.setFixedHeight(34)
-        self._mask_btn.setFixedWidth(160)
-        self._mask_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {BRAND_RUN_GREEN}; color: white; font-size: 16px; "
-            f"font-weight: bold; border-radius: 6px; border: none; }}"
-            f"QPushButton:hover {{ background-color: {BRAND_RUN_GREEN_HOVER}; }}"
-        )
-        self._mask_btn.clicked.connect(self._open_mask_editor)
-        mask_row.addWidget(self._mask_btn)
-
-        self._mask_status = QLabel("No mask")
-        self._mask_status.setStyleSheet(f"color: {HINT_TEXT}; font-size: 12px; margin-left: 8px;")
-        mask_row.addWidget(self._mask_status)
-        # The mask button's own message ("Select an input folder first") sits on its row,
-        # right beside the button that was pressed, not down by the Clean button (Bruce 12-16).
-        self._mask_msg = QLabel("")
-        self._mask_msg.setStyleSheet("color: red; font-size: 13px; margin-left: 12px;")
-        mask_row.addWidget(self._mask_msg)
-        mask_row.addStretch()
-        layout.addLayout(mask_row)
-        layout.addSpacing(16)
-
         # ── Step 4: Number of Images ─────────────────────────────────────────
         step4 = QLabel(
-            f"<span style='font-size:19pt; font-weight:bold; color:{BRAND_HEADING_BLUE};'>4. Number of Frames to Clean</span>"
+            f"<span style='font-size:15pt; font-weight:bold;'>How many frames to clean</span>"
             f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>Recommended: test a small batch before doing a full run</span>"
         )
         step4.setTextFormat(Qt.RichText)
@@ -5437,6 +5376,77 @@ class MainWindow(QMainWindow):
         # stays clean for regular users. Their attributes are set in _build_settings_tab.)
         layout.addSpacing(16)
 
+        # ── Step 3: Foreground Mask ──────────────────────────────────────────
+        step3 = QLabel(
+            f"<span style='font-size:19pt; font-weight:bold; color:{BRAND_HEADING_BLUE};'>2. Create Foreground Mask</span>"
+            f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>Create a rough mask to keep the software focused on cleaning the stars.</span>"
+        )
+        step3.setTextFormat(Qt.RichText)
+        # Wraps on narrow windows; see the note at Step 1.
+        step3.setWordWrap(True)
+        layout.addWidget(step3)
+
+        mask_row = QHBoxLayout()
+        self._mask_btn = QPushButton("Create Mask\u2026")
+        self._mask_btn.setFixedHeight(34)
+        self._mask_btn.setFixedWidth(160)
+        self._mask_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {BRAND_RUN_GREEN}; color: white; font-size: 16px; "
+            f"font-weight: bold; border-radius: 6px; border: none; }}"
+            f"QPushButton:hover {{ background-color: {BRAND_RUN_GREEN_HOVER}; }}"
+        )
+        self._mask_btn.clicked.connect(self._open_mask_editor)
+        mask_row.addWidget(self._mask_btn)
+
+        self._mask_status = QLabel("No mask")
+        self._mask_status.setStyleSheet(f"color: {HINT_TEXT}; font-size: 12px; margin-left: 8px;")
+        mask_row.addWidget(self._mask_status)
+        # The mask button's own message ("Select an input folder first") sits on its row,
+        # right beside the button that was pressed, not down by the Clean button (Bruce 12-16).
+        self._mask_msg = QLabel("")
+        self._mask_msg.setStyleSheet("color: red; font-size: 13px; margin-left: 12px;")
+        mask_row.addWidget(self._mask_msg)
+        mask_row.addStretch()
+        layout.addLayout(mask_row)
+        layout.addSpacing(16)
+
+        # ── Step 3 heading: save ─────────────────────────────────────────────
+        # The page is three decisions (UI preview approved 2026-12-17): 1 Choose Your
+        # Photos (folder + how many frames), 2 the optional foreground mask, 3 Save Your
+        # Cleaned Photos (output folder + format + quality). The blocks below keep their
+        # old step numbers in their comments; only the on-screen order and wording changed.
+        _h3 = QLabel(f"<span style='font-size:19pt; font-weight:bold; color:{BRAND_HEADING_BLUE};'>3. Save Your Cleaned Photos</span>")
+        _h3.setTextFormat(Qt.RichText)
+        layout.addWidget(_h3)
+        # ── Step 2: Select Output ────────────────────────────────────────────
+        step2 = QLabel(
+            f"<span style='font-size:15pt; font-weight:bold;'>Save cleaned photos to</span>"
+            f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>(default: a \u2018Cleaned\u2019 folder inside your originals)</span>"
+        )
+        step2.setTextFormat(Qt.RichText)
+        # Wraps on narrow windows; see the note at Step 1.
+        step2.setWordWrap(True)
+        layout.addWidget(step2)
+
+        row_out = QHBoxLayout()
+        self._output_input = QLineEdit()
+        self._output_input.setPlaceholderText("Auto-fills from input folder")
+        self._output_input.textChanged.connect(self._update_output_open_btn_state)
+        row_out.addWidget(self._output_input, 4)
+        browse_out = QPushButton("Browse\u2026")
+        browse_out.setFixedHeight(34)
+        browse_out.setStyleSheet(_secondary_btn_css())
+        browse_out.clicked.connect(self._browse_output)
+        row_out.addWidget(browse_out, 1)
+        self._output_open_btn = QPushButton("Open Folder")
+        self._output_open_btn.setFixedHeight(34)
+        self._output_open_btn.setStyleSheet(_secondary_btn_css())
+        self._output_open_btn.setEnabled(False)
+        self._output_open_btn.clicked.connect(self._open_setup_output_folder)
+        row_out.addWidget(self._output_open_btn, 1)
+        layout.addLayout(row_out)
+        layout.addSpacing(16)
+
         # ── Step 5: Output Options ───────────────────────────────────────────
         step5 = QLabel(
             f"<span style='font-size:19pt; font-weight:bold; color:{BRAND_HEADING_BLUE};'>5. Output Options</span>"
@@ -5445,7 +5455,6 @@ class MainWindow(QMainWindow):
         step5.setTextFormat(Qt.RichText)
         # Wraps on narrow windows; see the note at Step 1.
         step5.setWordWrap(True)
-        layout.addWidget(step5)
 
         hp_row = QHBoxLayout()
 
@@ -5498,26 +5507,17 @@ class MainWindow(QMainWindow):
         layout.addSpacing(16)
 
         # ── Step 6: Run ──────────────────────────────────────────────────────
+        # One quiet block above the buttons, one size (it used to be two notes in two
+        # different sizes, both bigger than the subtitle).
         step6 = QLabel(
-            f"<span style='font-size:19pt; font-weight:bold; color:{BRAND_HEADING_BLUE};'>6. Remove airplane and satellite trails</span>"
-            f"&nbsp;&nbsp;<span style='font-size:14pt; color:{MUTED_TEXT}; vertical-align:baseline;'>Processing time depends on frame count, pixel count of your frames, and computer speed</span>"
+            f"<span style='font-size:13pt; color:{MUTED_TEXT};'>Processing time depends on frame count, pixel count of your frames, and computer speed.<br>"
+            "When cleaning finishes, the Star Trail &amp; Timelapse window opens automatically, "
+            "where you can create your star trail and timelapse videos.</span>"
         )
         step6.setTextFormat(Qt.RichText)
-        # Wraps on narrow windows; see the note at Step 1.
         step6.setWordWrap(True)
+        step6.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(step6)
-
-        # This describes what happens AFTER cleaning, so it belongs under the
-        # run step, next to the button that starts it -- not under the output
-        # format step above, where it read as part of choosing a file format.
-        share_note = QLabel(
-            "When cleaning finishes, the Star Trail & Timelapse window opens "
-            "automatically, where you can create your star trail and timelapse videos.")
-        share_note.setFont(step_font)
-        share_note.setWordWrap(True)
-        share_note.setStyleSheet(f"color: {MUTED_TEXT};")
-        share_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        layout.addWidget(share_note)
 
         self._error_label = QLabel("")
         self._error_label.setStyleSheet("color: red; font-size: 13px;")
@@ -8907,6 +8907,18 @@ def _fit_combo(cb):
     return cb
 
 
+def _group_heading(text):
+    """A one-line group heading (small bold label, hairline running to its right) that
+    splits the Star Trail tab's settings into Trail look / Cleanup and saving (UI
+    preview approved 2026-12-17). One line, because the tab has to stay compact."""
+    w = QWidget(); h = QHBoxLayout(w); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(8)
+    lbl = QLabel(text)
+    lbl.setStyleSheet("font-size: 13px; font-weight: bold; color: #555;")
+    line = QFrame(); line.setFrameShape(QFrame.HLine); line.setStyleSheet("color: #c9c9c9;")
+    h.addWidget(lbl); h.addWidget(line, 1)
+    return w
+
+
 def _settings_heading(text):
     """Small gray all-caps heading that groups a block of settings on the maker tabs."""
     lbl = QLabel(text)
@@ -8961,7 +8973,7 @@ class TimelapsePanel(QWidget):
         # Shown in the poster's place before any video is rendered. Real (selectable)
         # text in a dark video-frame box, sized to match the poster so nothing jumps.
         self._poster_placeholder = QLabel(
-            "Choose your options below, then click Render to create your timelapse.")
+            "Choose your options below, then click Create Timelapse to make your video.")
         self._poster_placeholder.setAlignment(Qt.AlignCenter)
         self._poster_placeholder.setWordWrap(True)
         self._poster_placeholder.setFixedSize(_PREVIEW_W, _PREVIEW_H)
@@ -9099,13 +9111,14 @@ class TimelapsePanel(QWidget):
         # a fixed quality and the number is its usual rate on noisy night frames;
         # a short clip can run higher (see timelapse_maker.py).
         self._quality_cb = QComboBox()
-        for key, label in (("standard", "Standard (30 Mbps)"),
-                           ("high", "High (60 Mbps)"),
-                           ("maximum", "Maximum (100 Mbps)")):
+        for key, label in (("standard", "Standard: for sharing"),
+                           ("high", "High: for editing"),
+                           ("maximum", "Maximum: biggest files")):
             self._quality_cb.addItem(label, key)
         self._quality_cb.setCurrentIndex(self._quality_cb.findData("standard"))
         self._quality_cb.setToolTip(
-            "Standard keeps dark sky and clouds clean and suits sharing.\n"
+            "Standard (about 30 Mbps) keeps dark sky and clouds clean and suits sharing.\n"
+            "High is about 60 Mbps and Maximum about 100 Mbps.\n"
             "High and Maximum keep more detail for editing the video further,\n"
             "but make much bigger files. Facebook, YouTube and Instagram\n"
             "re-compress uploads, so the extra is lost there.")
@@ -9386,9 +9399,21 @@ class TimelapsePanel(QWidget):
         """Save the current choices and refresh the frames / size / file size / free space line."""
         self._save_choices()
         size_key, fps, tw, th, est, free = self._calc()
+        # The length of the video comes first: frames divided by frame rate is what a
+        # first-time person actually wants to know, and used to have to be worked out.
+        _n = self._frames_used()
+        _secs = _n / float(fps) if fps else 0
+        if _secs >= 90:
+            _len = f"{int(_secs // 60)}m {int(round(_secs % 60))}s"
+        elif _secs >= 10:
+            _len = f"{int(round(_secs))} seconds"
+        else:
+            _len = f"{_secs:.1f} seconds"
+        self._estimate_lbl.setTextFormat(Qt.RichText)
         self._estimate_lbl.setText(
-            f"{self._frames_used()} frames → {tw} x {th} @ {fps}fps    |    "
-            f"estimated ~{est / 1e6:.0f} MB    |    free {free / 1e9:.1f} GB")
+            f"<div style='font-size:16px; font-weight:bold; color:#1a1a1a;'>Your video: about {_len} long</div>"
+            f"<div>{_n} photos at {fps} frames a second &nbsp;·&nbsp; {tw} x {th} &nbsp;·&nbsp; "
+            f"about {est / 1e6:.0f} MB &nbsp;·&nbsp; {free / 1e9:.1f} GB free</div>")
 
     def _toggle_render(self):
         """The Render button doubles as Stop while a render is running."""
@@ -10049,7 +10074,8 @@ class StarTrailPanel(QWidget):
             _open_row.addWidget(b)
         _open_row.addStretch(1)
         lay.addWidget(self._open_row_w)
-        self._diff_heading = _settings_heading("MAKE A DIFFERENT ONE")
+        self._diff_heading = _settings_heading("Create another star trail")
+        self._diff_heading.setStyleSheet("font-size: 15px; font-weight: bold; padding-top: 0px;")
         lay.addWidget(self._diff_heading)
         self._builds = []
         self._build_idx = 0
@@ -10270,6 +10296,7 @@ class StarTrailPanel(QWidget):
         # Named "Smooth & Thicken" on screen (Bruce, 2026-11-21): the blur also makes the
         # trails wider, which "Trail Smoothing" did not say. Internal names are unchanged.
         _row("Smooth & Thicken", _smooth_w)
+        _gf_slot = lay.count()      # Gap Fill goes right here, beside Smooth & Thicken
 
         # Brightness of the finished trail: a midtone curve that keeps black and white
         # where they are (see make_share_clip.apply_brightness). The slider counts
@@ -10312,6 +10339,7 @@ class StarTrailPanel(QWidget):
 
         # Hot-pixel / colored-speck removal. Composes with Comet mode (the backend runs
         # speck removal on the comet result), so only grayed while a build is running.
+        lay.addWidget(_group_heading("Cleanup and saving"))
         self._hotpix_chk = QCheckBox("Remove hot pixels && colored specks *")
         self._hotpix_text = self._hotpix_chk.text()
         lay.addWidget(self._hotpix_chk)
@@ -10328,7 +10356,9 @@ class StarTrailPanel(QWidget):
             "Closes the gaps between the stars, so each star is a short dash instead of a\n"
             "dot and the trails stack solid. The star trail is built from gap-filled copies\n"
             "of your frames. Your own frames are not changed.")
-        lay.addWidget(self._gapfill_chk)
+        _gfw = QWidget(); _gfh = QHBoxLayout(_gfw)
+        _gfh.setContentsMargins(_LABEL_W + 6, 0, 0, 0); _gfh.addWidget(self._gapfill_chk)
+        lay.insertWidget(_gf_slot, _gfw)
         self._saveframes_chk = QCheckBox("Save frames to a folder")
         self._saveframes_chk.setToolTip(
             "Saves the frames themselves, not just the star trail picture. They are\n"
@@ -10444,7 +10474,13 @@ class StarTrailPanel(QWidget):
             if self._smooth_prev_idx is None:
                 self._smooth_prev_idx = self._size_cb.currentIndex()
             self._size_cb.setCurrentIndex(0)
-            self._smooth_note.setText("Gap Fill already filled in these frames")
+            # Two different reasons, said apart: the box is ticked now, or the cleaning
+            # run already applied it. (It used to say "already filled" the moment the box
+            # was ticked, which read as if it had already happened.)
+            if self._gapfill_chk.isChecked():
+                self._smooth_note.setText("Off while Gap Fill is on")
+            else:
+                self._smooth_note.setText("Gap Fill was already applied while cleaning")
         else:
             if self._smooth_prev_idx is not None:
                 self._size_cb.setCurrentIndex(self._smooth_prev_idx)
@@ -11209,6 +11245,8 @@ class _VideoThumb(QWidget):
 # summary used to separate its blocks with a full blank line each (two <br>), which
 # spent about 40 px of window height on air; this keeps them visibly apart for less.
 _SUMMARY_GAP = "<div style='font-size:4px;'>&nbsp;</div>"
+# What the Summary tab actually draws for a gap (see the end of _tidy_summary_html).
+_SUMMARY_GAP_TIGHT = "<p style='margin:0; font-size:6px;'>&nbsp;</p>"
 
 # The last line of every run summary; the Open Cleaned Folder button sits right under it.
 SUMMARY_SAVED_LINE = "<b>Your cleaned photos are saved, full size.</b>"
@@ -11249,7 +11287,14 @@ def _tidy_summary_html(html):
                 + html[ready:m.start()])
     # A copy saved by an older version carries the old, taller gaps; shrink them too.
     html = re.sub(r"<div style='font-size:\d+px;'>&nbsp;</div>", _SUMMARY_GAP, html)
-    return html.replace("<br><br>", "<br>" + _SUMMARY_GAP)
+    html = html.replace("<br><br>", "<br>" + _SUMMARY_GAP)
+    # Last step, display only: a line break plus the small spacer drew a whole blank line,
+    # so the gaps looked far bigger than intended (Bruce circled two, 2026-12-17). The
+    # spacer is a block of its own, so it needs no break before it, and two in a row are
+    # one. Done at the very end so every pattern above still sees the old form.
+    html = html.replace("<br>" + _SUMMARY_GAP, _SUMMARY_GAP_TIGHT)
+    html = html.replace(_SUMMARY_GAP, _SUMMARY_GAP_TIGHT)
+    return re.sub("(?:" + re.escape(_SUMMARY_GAP_TIGHT) + r"){2,}", _SUMMARY_GAP_TIGHT, html)
 
 
 # How big the before-and-after picture is on the Summary tab. Every pixel of height
@@ -11391,11 +11436,16 @@ class SummaryPanel(QWidget):
                 _pick_row.addWidget(_b, 1)
             lay.addLayout(_pick_row)
 
+        # The two share lines are the quietest thing on this tab: a divider above, smaller
+        # grey type, so the results and the buttons keep the eye.
+        _div2 = QFrame(); _div2.setFrameShape(QFrame.HLine); _div2.setFixedHeight(1)
+        _div2.setStyleSheet(f"color: {CARD_BORDER}; background: {CARD_BORDER}; border: none;")
+        lay.addSpacing(6); lay.addWidget(_div2)
         share = QLabel("Help spread the word! When you share on social media, "
                        "tag <b>@bruceherwig #StarTrailCleanR</b>")
         share.setTextFormat(Qt.RichText); share.setWordWrap(True)
         share.setAlignment(Qt.AlignCenter)
-        share.setStyleSheet(f"color: {CARD_TEXT}; font-size: 15px; padding: 2px 24px;")
+        share.setStyleSheet(f"color: {MUTED_TEXT}; font-size: 13px; padding: 2px 24px;")
         lay.addWidget(share)
 
         # Invitation to be featured on the website. First sentence blue + bold, then a
@@ -11413,7 +11463,7 @@ class SummaryPanel(QWidget):
         self._feature_lbl.setTextFormat(Qt.RichText); self._feature_lbl.setWordWrap(True)
         self._feature_lbl.setAlignment(Qt.AlignCenter)
         self._feature_lbl.setOpenExternalLinks(True)
-        self._feature_lbl.setStyleSheet(f"color: {CARD_TEXT}; font-size: 15px; padding: 4px 24px;")
+        self._feature_lbl.setStyleSheet(f"color: {MUTED_TEXT}; font-size: 13px; padding: 2px 24px;")
         lay.addWidget(self._feature_lbl)
         lay.addStretch(1)
 

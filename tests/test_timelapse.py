@@ -77,6 +77,6 @@ def test_gui_passes_quality_to_the_encoder():
     src = (Path(__file__).parent.parent / "star_trail_cleanr.py").read_text(encoding="utf-8")
     assert '"--quality", quality' in src
     assert 'self._quality_cb.currentData() or "standard"' in src
-    for label in ("Standard (30 Mbps)", "High (60 Mbps)",
-                  "Maximum (100 Mbps)"):
+    for label in ("Standard: for sharing", "High: for editing",
+                  "Maximum: biggest files"):
         assert label in src

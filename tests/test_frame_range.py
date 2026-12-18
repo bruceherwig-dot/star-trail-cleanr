@@ -120,4 +120,4 @@ def test_the_timelapse_estimate_follows_the_trim():
         assert t._frames_used() == 40
         t._frame_range.set_range(7, 3)
         assert t._frames_used() == 30
-        assert t._estimate_lbl.text().startswith("30 frames")
+        assert "30 photos" in t._estimate_lbl.text()
