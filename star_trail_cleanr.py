@@ -10421,15 +10421,10 @@ class StarTrailPanel(QWidget):
         self._frames_kinds_w = QWidget()
         _fk = QHBoxLayout(self._frames_kinds_w)
         _fk.setContentsMargins(26, 0, 0, 0)
-        # Always offered (Bruce, 2026-12-17: Comet Mode, no Gap Fill, and he still wants his photos
-        # saved). The photos are gap-filled when Gap Fill is ticked, plain copies otherwise, so they
-        # can be used in another program. Ticking Save frames ticks this box for you.
-        self._each_chk = QCheckBox("Save each photo")
-        self._each_chk.setChecked(False)
-        self._each_chk.setToolTip(
-            "Saves a copy of each photo in the folder you pick, so you can use them in another\n"
-            "program. The gaps between the stars are filled if Gap Fill is ticked. Your own\n"
-            "photos are never changed.")
+        # Save frames always saves every frame (gap-filled when Gap Fill is ticked, plain copies
+        # otherwise); there is no box for that. Bruce, 2026-12-17: "If you're going to save frames
+        # to a folder, of course you're going to save every frame. It shouldn't even be an option.
+        # What should be an option is the growing trail image."
         self._accum_chk = QCheckBox("Growing trail (image sequence for a time-lapse)")
         self._accum_chk.setChecked(False)      # off to start (Bruce, 2026-12-17)
         self._accum_chk.setToolTip(
@@ -10438,7 +10433,6 @@ class StarTrailPanel(QWidget):
             "and Fading Ends included, plus Thicken and Brightness). Smooth & Thicken and\n"
             "hot-pixel removal are not applied. They go in a folder called accumulation\n"
             "inside the folder you pick.")
-        _fk.addWidget(self._each_chk)
         _fk.addWidget(self._accum_chk)
         _fk.addStretch(1)
         self._frames_kinds_w.setVisible(False)
@@ -10456,12 +10450,6 @@ class StarTrailPanel(QWidget):
         lay.addWidget(self._frames_row_w)
         self._saveframes_chk.toggled.connect(self._frames_row_w.setVisible)
         self._saveframes_chk.toggled.connect(self._frames_kinds_w.setVisible)
-        # Ticking Save frames with nothing under it ticked left a box that could not run, and the
-        # reason was one easy-to-miss line at the bottom (Bruce, 2026-12-17: "why won't it let me
-        # run?"). So it ticks "Save each photo" for you, which can then be unticked.
-        self._saveframes_chk.toggled.connect(
-            lambda on: on and not (self._each_on() or self._accum_chk.isChecked())
-            and self._each_chk.setChecked(True))
         self._gapfill_chk.toggled.connect(lambda _v: self._sync_already_done())
 
         self._bar = QProgressBar()
@@ -10557,8 +10545,9 @@ class StarTrailPanel(QWidget):
         self._size_cb.setEnabled(not gap_done)
 
     def _each_on(self):
-        """True when each photo is to be saved (gap-filled if Gap Fill is on, plain otherwise)."""
-        return self._each_chk.isChecked()
+        """True when every frame is to be saved: whenever Save frames to a folder is ticked
+        (gap-filled if Gap Fill is on, plain copies otherwise)."""
+        return self._saveframes_chk.isChecked()
 
     def _sync_comet_len(self, *_):
         """Show the options of the picked style only (the stack under the style
@@ -10728,11 +10717,6 @@ class StarTrailPanel(QWidget):
         is only used after the person says so, so earlier frames are never replaced by surprise."""
         if not self._saveframes_chk.isChecked():
             return True
-        if not (self._each_on() or self._accum_chk.isChecked()):
-            self._status_lbl.setVisible(True)
-            self._status_lbl.setText(
-                "Tick Save each photo or Growing trail, or untick Save frames to a folder.")
-            return False
         path = self._frames_path.text().strip()
         if not path:
             self._status_lbl.setVisible(True)
@@ -10900,7 +10884,7 @@ class StarTrailPanel(QWidget):
         self._spin_timer.start(200)
         self._tick_spinner()
         for w in (self._hotpix_chk, self._gapfill_chk, self._saveframes_chk,
-                  self._frames_path, self._frames_choose_btn, self._each_chk, self._accum_chk,
+                  self._frames_path, self._frames_choose_btn, self._accum_chk,
                   self._mode_normal, self._mode_comet, self._mode_taper,
                   self._len_cb,
                   self._reverse_chk, self._size_cb, self._bright_sl, self._src_cb, self._fmt_cb,
@@ -11108,7 +11092,7 @@ class StarTrailPanel(QWidget):
         self._sync_ready_state()
         self._build_btn.setEnabled(True)
         for w in (self._hotpix_chk, self._gapfill_chk, self._saveframes_chk,
-                  self._frames_path, self._frames_choose_btn, self._each_chk, self._accum_chk,
+                  self._frames_path, self._frames_choose_btn, self._accum_chk,
                   self._mode_normal, self._mode_comet, self._mode_taper,
                   self._len_cb,
                   self._reverse_chk, self._size_cb, self._bright_sl, self._src_cb, self._fmt_cb,

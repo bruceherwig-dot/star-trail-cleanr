@@ -131,7 +131,7 @@ def test_growing_trail_saves_one_stacked_picture_per_frame():
 def test_the_growing_trail_checkbox_is_wired():
     src = _text("star_trail_cleanr.py")
     assert 'QCheckBox("Growing trail (image sequence for a time-lapse)")' in src
-    assert '"--save-accumulation"' in src and 'QCheckBox("Save each photo")' in src
+    assert '"--save-accumulation"' in src
     assert "self._saveframes_chk.toggled.connect(self._frames_kinds_w.setVisible)" in src
 
 
@@ -241,9 +241,9 @@ def test_the_progress_plan_gives_each_part_of_a_save_its_own_phase():
     assert "frames_partial:" in src
 
 
-def test_save_each_photo_is_always_offered_and_ticking_save_frames_ticks_it():
-    """Bruce, 2026-12-17: Comet Mode, no Gap Fill, and he still wants his photos saved. 'Save each
-    photo' is always there; ticking Save frames must not leave a box that cannot run."""
+def test_save_frames_always_saves_every_frame_and_only_growing_trail_is_an_option():
+    """Bruce, 2026-12-17: saving frames to a folder means every frame; no box for that. The
+    growing trail is the one choice under it, and it starts unticked."""
     import tempfile
     from pathlib import Path
     import cv2
@@ -259,12 +259,9 @@ def test_save_each_photo_is_always_offered_and_ticking_save_frames_ticks_it():
         cv2.imwrite(str(d / f"IMG_{i}.jpg"), img)
         cv2.imwrite(str(c / f"IMG_{i}.jpg"), img)
     p = S.StarTrailPanel(str(c), "", original_folder=str(d))
-    p._mode_comet.setChecked(True)
-    assert not p._gapfill_chk.isChecked()
-    assert not p._each_chk.isChecked() and not p._accum_chk.isChecked(), "both start unticked"
+    assert not hasattr(p, "_each_chk"), "there is no Save each photo box"
+    assert not p._accum_chk.isChecked() and not p._each_on()
     p._saveframes_chk.setChecked(True)
-    assert not p._each_chk.isHidden(), "offered without Gap Fill"
-    assert p._each_chk.isChecked() and p._each_on(), "ticking Save frames ticks Save each photo"
-    assert not p._accum_chk.isChecked()
-    p._each_chk.setChecked(False)
-    assert p._saveframes_chk.isChecked() and not p._each_on(), "it can still be unticked"
+    assert p._each_on() and not p._accum_chk.isChecked()
+    p._saveframes_chk.setChecked(False)
+    assert not p._each_on()
