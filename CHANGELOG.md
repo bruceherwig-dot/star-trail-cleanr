@@ -2,6 +2,16 @@
 
 ---
 
+## v3.24-beta
+This is a small release that adds two warnings to the Save frames option on the Star Trail tab and tidies its wording.
+
+- **New: a warning when the saved frames would only be duplicates.** If you tick Save frames to a folder with Normal style, no Smooth, no Brightness change, no Gap Fill and no Growing trail, the app now says "These frames will be duplicates" before it starts. You can pick a style or Growing trail, or choose Save Anyway.
+- **Improved: the "folder already holds frames" notice.** It now says you can go back and pick a different folder with Browse, and Go Back is the default button so Enter never replaces your frames by accident.
+- **Improved: the hover note on Save frames to a folder** now says each saved frame has your chosen style applied, so you can stack them with Lighten in another program.
+- **Smoke tests:** 1,085 passing.
+
+---
+
 ## v3.23-beta
 This release makes the Star Trail tab tidier and clearer, makes the growing-trail pictures follow the look you pick, and fixes the way the mask screen steps through your photos.
 
