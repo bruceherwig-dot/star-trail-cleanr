@@ -822,6 +822,12 @@ def _suppress_static_fps(masks_all, core_start, core_end,
                 # IoU is computed -- same result as the original full-frame OR.
                 _union_in_bbox = np.zeros((y2 - y1 + 1, x2 - x1 + 1), dtype=bool)
                 _first_src = None
+                # The neighbour pieces that really touch this detection, kept WHOLE. The overlap
+                # is worked out on the box around the detection for speed, but the union area and
+                # the centre must come from the whole pieces, or a small detection inside a much
+                # longer neighbour scores 100 percent overlap (true: a few percent) and is thrown
+                # away as 'static'.
+                _touching = []
                 for (_nx1, _ny1, _nx2, _ny2, _na, _ncrop, _nsrc) in _nb_comps.get(ni, []):
                     # Fast bbox overlap test -- O(1), no numpy.
                     if _nx2 < x1 or _nx1 > x2 or _ny2 < y1 or _ny1 > y2:
@@ -833,23 +839,29 @@ def _suppress_static_fps(masks_all, core_start, core_end,
                                        _ox1 - _nx1:_ox2 - _nx1 + 1]
                     _union_in_bbox[_oy1 - y1:_oy2 - y1 + 1,
                                    _ox1 - x1:_ox2 - x1 + 1] |= _nb_slice
+                    if (_nb_slice & comp_crop[_oy1 - y1:_oy2 - y1 + 1,
+                                              _ox1 - x1:_ox2 - x1 + 1]).any():
+                        _touching.append((_nx1, _ny1, _na, _ncrop))
                     if _first_src is None:
                         _first_src = _nsrc
-                _union_area = int(_union_in_bbox.sum())
-                if _union_area == 0:
-                    continue
                 _intersection = int((comp_crop & _union_in_bbox).sum())
                 if _intersection == 0:
                     continue
+                _union_area = int(sum(_t[2] for _t in _touching))   # whole pieces, not the cut-down box
                 _iou = _intersection / (comp_area + _union_area - _intersection)
                 if _iou < iou_threshold:
                     continue
                 # Centroid motion veto: union centroid in the query bbox must
                 # be close to the query component centroid.
-                _ncy_arr, _ncx_arr = np.where(_union_in_bbox)
-                if len(_ncy_arr) > 0:
-                    _nb_cx_f = float(_ncx_arr.mean()) + x1
-                    _nb_cy_f = float(_ncy_arr.mean()) + y1
+                _wsum = _sx = _sy = 0.0
+                for (_tx1, _ty1, _ta, _tcrop) in _touching:
+                    _tyy, _txx = np.where(_tcrop)
+                    _sx += float(_txx.mean() + _tx1) * _ta
+                    _sy += float(_tyy.mean() + _ty1) * _ta
+                    _wsum += _ta
+                if _wsum > 0:
+                    _nb_cx_f = _sx / _wsum
+                    _nb_cy_f = _sy / _wsum
                     _centroid_dist = float(np.sqrt((cx - _nb_cx_f) ** 2
                                                    + (cy - _nb_cy_f) ** 2))
                     if _centroid_dist > _CENTROID_MOTION_PX:
