@@ -705,6 +705,13 @@ def repair_frame(frame: np.ndarray, mask: np.ndarray,
     _tc = time.perf_counter()
     result = frame.copy()
     _copy_dt = time.perf_counter() - _tc
+    # The brightness thresholds above are written for 8-bit pictures (0-255). A 16-bit
+    # picture is the same scene times 257, so each threshold is scaled to match, and every
+    # brightness difference below is taken in 32-bit signed numbers (16-bit values above
+    # 32,767 turned negative in 16-bit signed numbers and wiped out bright stars).
+    _ds = 257 if frame.dtype == np.uint16 else 1
+    _still_tol, _star_margin = _STILL_TOL * _ds, _STAR_MARGIN * _ds
+    _speckle_dark, _speckle_margin = _SPECKLE_DARK * _ds, _SPECKLE_MARGIN * _ds
     _tm = time.perf_counter()
     trail = mask > 0
     _any_trail = trail.any()
@@ -1162,11 +1169,11 @@ def repair_frame(frame: np.ndarray, mask: np.ndarray,
                     _unshift = _level(_near, _near_off)
                     # Local sky brightness (the collar), to tell DARK foreground from sky.
                     _cpx = frame[y0:y1, x0:x1][_collar]
-                    _sky_lvl = float(np.median(_cpx.max(axis=1))) if _cpx.shape[0] >= 20 else 128.0
+                    _sky_lvl = float(np.median(_cpx.max(axis=1))) if _cpx.shape[0] >= 20 else 128.0 * _ds
                     # Static where BOTH same-side neighbors are clean AND agree in brightness.
                     _still_e = ((~_nd) & (~_fd) &
-                                (np.abs(_chan_max(_near).astype(np.int16) -
-                                        _chan_max(_far).astype(np.int16)) < _STILL_TOL))
+                                (np.abs(_chan_max(_near).astype(np.int32) -
+                                        _chan_max(_far).astype(np.int32)) < _still_tol))
                     # ALSO static: dark silhouette foreground in the near neighbor. Every user
                     # shoots on a fixed tripod, so opaque foreground (trunk, rock, building) is
                     # pixel-identical in every frame, and no trail or star is ever IN FRONT of
@@ -1174,15 +1181,15 @@ def repair_frame(frame: np.ndarray, mask: np.ndarray,
                     # FAT trail mask claims the spot is dirty (the mask overhangs clean trunk --
                     # that veto is what left the poly-3 trunk notch: f2's mask covered the trunk
                     # edge, blocked the still test, and the slid fill nicked it). Dark = keep put.
-                    _still_e |= (_chan_max(_near).astype(np.int16) < 0.5 * _sky_lvl)
+                    _still_e |= (_chan_max(_near).astype(np.int32) < 0.5 * _sky_lvl)
                     # Protect a slid star -- BUT only where it sits over SKY. A real star is
                     # never in front of the opaque trunk/rock, so a small bright patch over DARK
                     # foreground is sky slid over a foreground edge and MUST stay unshifted, not
                     # be rescued (that was the poly-3 notch: a bright sliver at a thin branch tip).
                     _extra_e = (_still_e
-                                & ((_chan_max(synth).astype(np.int16) -
-                                    _chan_max(_unshift).astype(np.int16)) > _STAR_MARGIN)
-                                & (_chan_max(_unshift).astype(np.int16) > 0.5 * _sky_lvl))
+                                & ((_chan_max(synth).astype(np.int32) -
+                                    _chan_max(_unshift).astype(np.int32)) > _star_margin)
+                                & (_chan_max(_unshift).astype(np.int32) > 0.5 * _sky_lvl))
                     if _extra_e.any():
                         _nl, _lab, _st, _ = cv2.connectedComponentsWithStats(
                             _extra_e.astype(np.uint8), 8)
@@ -1205,14 +1212,14 @@ def repair_frame(frame: np.ndarray, mask: np.ndarray,
             if (_STILL_ROUTING and _rp is not None and _rn is not None
                     and raw_clean is not None):
                 _still = ((~_pdirty) & (~_ndirty) &
-                          (np.abs(_chan_max(_rp).astype(np.int16) -
-                                  _chan_max(_rn).astype(np.int16)) < _STILL_TOL))
+                          (np.abs(_chan_max(_rp).astype(np.int32) -
+                                  _chan_max(_rn).astype(np.int32)) < _still_tol))
                 # Protect slid stars: a small bright blob the slide adds over the still
                 # background is a star at its correct (slid) position, so DON'T overwrite it
                 # with the star-free unshifted scene. Large bright regions (glow slid over
                 # foreground) are not stars and stay routed.
-                _extra = (_still & ((_chan_max(synth).astype(np.int16) -
-                                     _chan_max(raw_clean).astype(np.int16)) > _STAR_MARGIN))
+                _extra = (_still & ((_chan_max(synth).astype(np.int32) -
+                                     _chan_max(raw_clean).astype(np.int32)) > _star_margin))
                 if _extra.any():
                     _nl, _lab, _st, _ = cv2.connectedComponentsWithStats(
                         _extra.astype(np.uint8), 8)
@@ -1372,11 +1379,11 @@ def repair_frame(frame: np.ndarray, mask: np.ndarray,
             # dark region medians dark (untouched); a star is bright (untouched). medianBlur ksize
             # 5 supports 8- and 16-bit, so it works on TIFFs too.
             _res = result[y0:y1, x0:x1]
-            _rmax = _chan_max(_res).astype(np.int16)
-            _spk = comp_mask & (_rmax < _SPECKLE_DARK)
+            _rmax = _chan_max(_res).astype(np.int32)
+            _spk = comp_mask & (_rmax < _speckle_dark)
             if _spk.any():
                 _med = cv2.medianBlur(_res, 5)
-                _spk &= (_chan_max(_med).astype(np.int16) - _rmax > _SPECKLE_MARGIN)
+                _spk &= (_chan_max(_med).astype(np.int32) - _rmax > _speckle_margin)
                 if _spk.any():
                     _res[_spk] = _med[_spk]
             _addt("paste_s", time.perf_counter() - _tp)

@@ -126,8 +126,11 @@ summary is what powers the community totals on
 [startrailcleanr.com](https://www.startrailcleanr.com), and it is how a problem
 affecting one kind of camera gets noticed at all.
 
-**Never collected, whatever you choose:** your images, your file or folder
-names, your name, your email, or your location beyond the country. Nothing sent
+**Never collected, whatever you choose:** your images, your folder names or
+paths, your name, your email, or your location beyond the country. The one
+exception is a photo the app cannot read: if you opt in and that happens, the
+report can include that single photo's file name (never where it is stored),
+so the problem can be reproduced. Nothing sent
 is tied to you: the app makes up a random identifier for the install so two runs
 from the same computer can be counted once, and that identifier means nothing to
 anyone, including us.
