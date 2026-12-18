@@ -2,6 +2,19 @@
 
 ---
 
+## v3.23-beta
+This release makes the Star Trail tab tidier and clearer, makes the growing-trail pictures follow the look you pick, and fixes the way the mask screen steps through your photos.
+
+- **New: the growing trail follows your look.** With Save frames to a folder and Growing trail ticked, each picture now shows the trail after that many frames in the style you picked: Comet Mode draws the comet moving, and Fading Ends fades in at the start. Thicken and Brightness apply too. Smooth & Thicken and hot-pixel removal are not applied to these pictures, and Reverse order is ignored.
+- **Changed: Save frames to a folder simply saves every frame.** The Each frame box is gone. The frames are gap-filled if Gap Fill is ticked and plain copies otherwise. Growing trail is the one option under it, and it starts unticked.
+- **Fixed: the mask screen jumped around when you stepped through photos.** It listed them in plain alphabetical order (stelle-1, stelle-10, stelle-100), while the run uses number order. It now uses the same order as the run, shows "Photo 3 of 40", steps with the left and right arrow keys (Shift for ten at a time), and skips photos it cannot read.
+- **Improved: the Star Trail tab fits the window.** The green bar, the "Create another star trail" heading and the "click the image" hint are gone, the picture shrinks on a short window instead of the labels drawing over it, and the Open buttons hide while a trail is being built. The "will take longer to render" note now sits on the Cleanup and saving line.
+- **Improved: clearer wording.** The Length box is narrower, Gap Fill sits on the Smooth & Thicken row, and when Gap Fill is ticked the note says "Gap Fill already does this", with a hover that explains why.
+- **Changed: the Timelapse tab opens on Cleaned frames.** If there are no cleaned frames it opens on Original.
+- **Smoke tests:** 1,082 passing.
+
+---
+
 ## v3.22-beta
 This is a stability release. It fixes several cases where cleaning did more or less than it should, and it keeps your 16-bit pictures 16-bit all the way to the end.
 
