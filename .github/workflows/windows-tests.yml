@@ -1,0 +1,29 @@
+name: Windows tests
+
+# The smoke tests on a Windows machine, on every push to the release branch.
+# Three Windows-only test failures (test_clear_button x3, the crash-report path
+# scrub) were found only after a release tag had started a full 15-minute build.
+# This runs the same tests, with the same libraries as the Windows build job,
+# in a few minutes and BEFORE any tag is cut. It builds nothing and releases nothing.
+on:
+  push:
+    branches: [release]
+  workflow_dispatch:
+
+jobs:
+  windows-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install CPU-only PyTorch
+        run: pip install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cpu
+      - name: Install dependencies
+        run: |
+          pip install 'numpy<2' pillow PySide6 ultralytics sahi nvidia-ml-py sentry-sdk tifffile scikit-image imageio imageio-ffmpeg rawpy pyflakes
+          pip uninstall -y opencv-python opencv-python-headless opencv-contrib-python opencv-contrib-python-headless || true
+          pip install 'opencv-contrib-python-headless==4.11.0.86'
+      - name: Smoke tests
+        run: python tests/run_all.py

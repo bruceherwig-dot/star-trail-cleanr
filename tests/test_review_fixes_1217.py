@@ -106,7 +106,7 @@ def test_the_crash_report_reader_text_never_carries_the_folder_path():
             raw = str(r[1] if isinstance(r, tuple) else r)
             clean = A._scrub_paths_from_diag(fp, raw)
             assert str(root) not in clean and os.path.realpath(str(root)) not in clean
-            assert "jane_smith_photos" not in clean, "no folder name may survive"
+            assert "jane_smith_photos" not in clean, f"no folder name may survive; raw={raw!r} clean={clean!r}"
             assert name in clean, "the file name stays, for triage"
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -125,3 +125,17 @@ def test_a_windows_style_short_folder_form_is_scrubbed_too():
         for leak in ("JANE", "jane", "Users", "users", "Pictures", "pictures", "AppData", "Lighthouse"):
             assert leak not in clean, f"{leak!r} survived in: {clean}"
         assert "IMG_0001.tif" in clean, "the file name stays, for triage"
+
+
+def test_other_spellings_of_the_same_folder_are_scrubbed():
+    """The folder can come back doubled-backslashed, forward-slashed, or in another casing."""
+    import astro_clean_v5 as A
+    from pathlib import PureWindowsPath
+    fp = PureWindowsPath("C:/Users/Jane Smith/Pictures/jane_smith_photos_trip/IMG_0001.tif")
+    for raw in ("cannot identify 'C:\\\\Users\\\\Jane Smith\\\\Pictures\\\\jane_smith_photos_trip\\\\IMG_0001.tif'",
+                "cannot identify 'c:/users/jane smith/pictures/JANE_SMITH_PHOTOS_TRIP/IMG_0001.tif'",
+                "error reading C:\\Users\\JANE~1\\Pictures\\jane_smith_photos_trip\\IMG_0001.tif at byte 5"):
+        clean = A._scrub_paths_from_diag(fp, raw)
+        for leak in ("jane", "Jane", "JANE", "Pictures", "pictures", "Users", "users"):
+            assert leak not in clean, f"{leak!r} survived in: {clean!r}"
+        assert "IMG_0001.tif" in clean

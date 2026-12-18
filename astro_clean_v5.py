@@ -329,23 +329,40 @@ _init_worker_sentry()
 def _scrub_paths_from_diag(fp, diag):
     """Reader error text often quotes the file's full path ("cannot identify image file
     '/Users/jane/...'"). A path usually holds the person's own name, so before the text
-    goes into a crash report, swap the full path and the folder for the file name alone."""
+    goes into a crash report every trace of the folder is removed and only the file name
+    is kept. Windows quotes paths in forms the app does not hold itself (doubled
+    backslashes, forward slashes, another casing, 8.3 short names), so this does not rely
+    on one exact spelling: it removes the folder in every spelling it can build, then each
+    folder name on its own wherever it appears (any casing), then cuts whatever
+    path-shaped text is left down to its last piece."""
+    import re
     text = str(diag or "(none)")
     try:
         full = str(fp)
         folder = str(fp.parent)
-        for variant in (full, os.path.realpath(full)):
-            text = text.replace(variant, fp.name)
-        for variant in (folder, os.path.realpath(folder)):
-            if variant and variant not in ("/", "."):
-                text = text.replace(variant, "...")
+        spellings = set()
+        for base in (full, os.path.realpath(full)):
+            for v in (base, base.replace("\\", "\\\\"), base.replace("\\", "/"), base.replace("/", "\\")):
+                spellings.add(v)
+        for v in sorted(spellings, key=len, reverse=True):
+            text = re.sub(re.escape(v), fp.name, text, flags=re.I)
+        spellings = set()
+        for base in (folder, os.path.realpath(folder)):
+            for v in (base, base.replace("\\", "\\\\"), base.replace("\\", "/"), base.replace("/", "\\")):
+                if v and v not in ("/", ".", "\\"):
+                    spellings.add(v)
+        for v in sorted(spellings, key=len, reverse=True):
+            text = re.sub(re.escape(v), "...", text, flags=re.I)
+        # each folder name on its own (a name can survive when the path around it was spelled
+        # some other way); short pieces such as "C:" or "a" are left, they identify no one
+        for part in re.split(r"[\\/]+", folder + "/" + os.path.realpath(folder)):
+            if len(part) >= 4 and part.lower() != fp.name.lower():
+                text = re.sub(re.escape(part), "...", text, flags=re.I)
     except Exception:
         pass
-    # Anything path-shaped that is still here (Windows can quote the same folder in a short
-    # 8.3 form such as C:\Users\RUNNER~1\..., or in another casing) is cut down to its
-    # last piece, so a folder name never reaches a crash report whatever form it is in.
-    import re
-    text = re.sub(r"(?:[A-Za-z]:[\\/]|/)(?:[^\s'\"<>|*?/\\]+[\\/])+([^\s'\"<>|*?/\\]*)",
+    # Anything path-shaped that is still here (a short 8.3 form such as C:\Users\RUNNER~1\...)
+    # is cut down to its last piece.
+    text = re.sub(r"(?:[A-Za-z]:[\\/]+|/)(?:[^\s'\"<>|*?/\\]+[\\/]+)+([^\s'\"<>|*?/\\]*)",
                   r"\1", text)
     return text
 
