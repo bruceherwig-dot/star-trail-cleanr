@@ -10417,6 +10417,10 @@ class StarTrailPanel(QWidget):
         _fk.setContentsMargins(26, 0, 0, 0)
         self._each_chk = QCheckBox("Each frame")
         self._each_chk.setChecked(True)
+        self._each_chk.setToolTip(
+            "Saves a copy of every frame used for the star trail, one picture per photo,\n"
+            "gap-filled if Gap Fill is ticked, otherwise plain copies. They go in the\n"
+            "folder you pick. Your own photos are never changed.")
         self._accum_chk = QCheckBox("Growing trail (image sequence for a time-lapse)")
         self._accum_chk.setToolTip(
             "Saves one star trail picture per frame: picture 5 has frames 1 to 5 stacked,\n"
