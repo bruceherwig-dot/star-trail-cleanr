@@ -6,6 +6,14 @@
         <description>Auto-update feed for Star Trail CleanR on Mac (Intel).</description>
         <language>en</language>
         <item>
+            <title>Version 3.25-beta</title>
+            <pubDate>Fri, 18 Dec 2026 23:02:07 +0000</pubDate>
+            <sparkle:version>3.25</sparkle:version>
+            <sparkle:shortVersionString>3.25-beta</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>10.13</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/bruceherwig-dot/star-trail-cleanr/releases/download/v3.25-beta/StarTrailCleanR-Mac-Intel.dmg" length="731745953" type="application/octet-stream" sparkle:edSignature="ZgFSEkMyvWtl0GPMClONXlJU27VRPbf3PLCu0iTAA6i5Sa5BrBG379uXz2yzPT84EPtZEU/Gzkd5tbLHW5/QAA=="/>
+        </item>
+        <item>
             <title>Version 3.24-beta</title>
             <pubDate>Fri, 18 Dec 2026 17:32:55 +0000</pubDate>
             <sparkle:version>3.24</sparkle:version>
