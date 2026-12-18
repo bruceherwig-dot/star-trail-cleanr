@@ -922,6 +922,73 @@ def save_accumulation(frames_dir, out_dir, jpeg_quality=95, comet_tail=0.0, tape
     return done
 
 
+def look_is_active(comet_tail=0.0, taper=0.0, smooth_px=0, brightness_stops=0.0):
+    """True when the Star Trail tab's look changes the individual frames (Comet, Fading Ends,
+    Trail Smoothing or Brightness), so saved frames must have it built in."""
+    return bool((comet_tail and float(comet_tail) > 0) or (taper and float(taper) > 0)
+                or (smooth_px and int(smooth_px) > 0)
+                or (brightness_stops and float(brightness_stops) != 0.0))
+
+
+def bake_frames(src_dir, names, out_dir, comet_tail=0.0, taper=0.0, smooth_px=0,
+                brightness_stops=0.0, fg=None, reverse=False, jpeg_quality=95):
+    """Save each frame with the chosen look built in, so that stacking the saved frames with a
+    plain lighten (in StarStaX, Photoshop, anything) gives the finished star trail.
+    The look of the finished trail is a lighten-max of the frames, so each part can be put into
+    the single frame that makes it:
+      * Fading Ends: frame j is dimmed by its distance from the nearest end (taper_weight);
+      * Comet: frame j is dimmed by fade ** (frames after it), so older positions are dimmer
+        (the same running fade as the comet stack); `reverse` flips which end is the tail;
+      * Trail Smoothing: the frame is softened, the ground put back sharp from `fg`;
+      * Brightness: the midtone curve, which keeps the order of brightness and so gives the same
+        trail whether it is applied to each frame or to the stack.
+    Thickening is a property of long finished trails, not single frames, so it is not applied
+    here. Reads each frame once and never changes it. Returns how many were saved."""
+    names = list(names)
+    n = len(names)
+    os.makedirs(out_dir, exist_ok=True)
+    taper_on = bool(taper) and float(taper) > 0
+    ramp = taper_ramp_frames(n, taper) if taper_on else 0
+    fade = None
+    if not taper_on and comet_tail and float(comet_tail) > 0:
+        fade = 0.04 ** (1.0 / max(1, int(round(float(comet_tail) * n))))
+    radius = int(smooth_px or 0)
+    done = 0
+    for i, nm in enumerate(names):
+        im = _to_bgr(robust_imread(os.path.join(src_dir, nm), cv2.IMREAD_UNCHANGED))
+        if im is None:
+            continue
+        top = 65535.0 if im.dtype == np.uint16 else 255.0
+        dtype = im.dtype
+        f = im.astype(np.float32)
+        if radius > 0:
+            eff = smooth_radius_for_width(min(radius, SMOOTH_MAX_RADIUS), im.shape[1],
+                                          SMOOTH_REFERENCE_WIDTH)
+            sm = smooth_frame(im, eff)
+            if fg is not None:
+                g = fg if fg.shape[:2] == f.shape[:2] else cv2.resize(
+                    fg, (f.shape[1], f.shape[0]), interpolation=cv2.INTER_NEAREST)
+                sm = np.where((g > 127)[..., None], f, sm)
+            f = sm.astype(np.float32)
+        if ramp > 0:
+            w = taper_weight(i, n, ramp)
+            if w < 1.0:
+                f *= w ** (1.0 / TAPER_GAMMA)
+        elif fade is not None:
+            after = i if reverse else (n - 1 - i)
+            f *= fade ** after
+        pic = np.clip(f, 0, top).astype(dtype)
+        if brightness_stops and float(brightness_stops) != 0.0:
+            pic = apply_brightness(pic, brightness_stops)
+        ext = os.path.splitext(nm)[1].lower()
+        params = [cv2.IMWRITE_JPEG_QUALITY, int(jpeg_quality)] if ext in (".jpg", ".jpeg") else None
+        if robust_imwrite(os.path.join(out_dir, nm), pic, params):
+            done += 1
+        print(f"  Saving frames: {i + 1}/{n}", flush=True)
+    print(f"  Saving frames: saved {done} frames with the look built in to {out_dir}", flush=True)
+    return done
+
+
 def make_gapfilled_frames(cleaned_dir, out_dir, foreground=None, jpeg_quality=95, names=None):
     """Gap Fill the CLEANED frames and save each as its own file in `out_dir` (a folder
     the person picked). The cleaned frames are never changed. The star step is sampled on
@@ -2139,7 +2206,20 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
         _refuse_if_guarded(acc_dir, "the growing-trail folder")
         if _frames_already_in(acc_dir) and not overwrite_frames:
             raise SystemExit(f"FRAMES_FOLDER_NOT_EMPTY: {acc_dir}")
-    scratch = stack_scratch = None
+    scratch = stack_scratch = gf_scratch = None
+    # Saved frames carry the look (Comet, Fading Ends, Smoothing, Brightness), so a lighten stack
+    # of them anywhere gives the finished trail. The star trail itself is still built from the
+    # unchanged frames, so the look is never applied twice.
+    bake = bool(save_frames_dir) and look_is_active(comet_tail, taper, smooth_px, brightness_stops)
+    _fg_arr = None
+    if bake:
+        try:
+            _wsb = find_workspace(cleaned_dir)
+            if _wsb and os.path.isfile(os.path.join(_wsb, "foreground_mask.png")):
+                from modules.io_safe import robust_imread as _rdb
+                _fg_arr = _rdb(os.path.join(_wsb, "foreground_mask.png"), cv2.IMREAD_GRAYSCALE)
+        except Exception:
+            _fg_arr = None
     try:
         # Gap Fill with no folder to save into works in a folder of its own, made fresh with
         # a unique name (so nothing of the person's can ever share it) and removed after.
@@ -2152,11 +2232,24 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
             ws = find_workspace(cleaned_dir)
             if ws and os.path.isfile(os.path.join(ws, "foreground_mask.png")):
                 fg = os.path.join(ws, "foreground_mask.png")
-            saved = make_gapfilled_frames(cleaned_dir, dest, fg, names=sel)
+            _gf_out = dest
+            if bake:
+                _gf_out = gf_scratch = tempfile.mkdtemp(prefix="gapfill_scratch_", dir=base)
+            saved = make_gapfilled_frames(cleaned_dir, _gf_out, fg, names=sel)
             print(f"  gap fill phase: {time.time() - t0:.0f}s", flush=True)
-            stack_dir, match = dest, None
+            if bake:
+                _bn = sel if sel is not None else _all_frames(cleaned_dir)
+                _bn = [x for x in _bn if os.path.isfile(os.path.join(_gf_out, x))]
+                bake_frames(_gf_out, _bn, dest, comet_tail, taper, smooth_px,
+                            brightness_stops, _fg_arr, reverse)
+            stack_dir, match = _gf_out, None
         elif save_frames_dir:
-            saved = save_plain_frames(cleaned_dir, dest, names=sel)
+            if bake:
+                _bn = sel if sel is not None else _all_frames(cleaned_dir)
+                saved = bake_frames(cleaned_dir, _bn, dest, comet_tail, taper, smooth_px,
+                                    brightness_stops, _fg_arr, reverse)
+            else:
+                saved = save_plain_frames(cleaned_dir, dest, names=sel)
             stack_dir, match = cleaned_dir, match_cleaned
         else:
             saved, stack_dir, match = expected, cleaned_dir, match_cleaned
@@ -2197,7 +2290,7 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
                                 brightness_stops, taper, smooth_px,
                                 workspace_from=cleaned_dir)
     finally:
-        for _d in (scratch, stack_scratch):
+        for _d in (scratch, stack_scratch, gf_scratch):
             if _d:
                 shutil.rmtree(_d, ignore_errors=True)
 

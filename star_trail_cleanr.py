@@ -10412,9 +10412,11 @@ class StarTrailPanel(QWidget):
         _sm.insertWidget(3, self._gapfill_chk)
         self._saveframes_chk = QCheckBox("Save frames to a folder")
         self._saveframes_chk.setToolTip(
-            "Saves the frames themselves, not just the star trail picture. They are\n"
-            "gap-filled if Gap Fill is ticked, otherwise plain copies. Hot-pixel removal\n"
-            "applies to the star trail picture only.")
+            "Saves every frame in your Frame Range, with the look you picked built in\n"
+            "(Comet Mode, Fading Ends, Smooth and Brightness, gap-filled if Gap Fill is\n"
+            "ticked), so stacking them with Lighten in another program, like After Effects,\n"
+            "gives your star trail. With no look picked they are plain copies. Thicken and\n"
+            "hot-pixel removal apply to the star trail picture only.")
         lay.addWidget(self._saveframes_chk)
         # Under Save frames: what to save. Each frame, and/or the growing trail (accumulation:
         # picture N holds frames 1 to N stacked, like StarStax). Both ticked at first.

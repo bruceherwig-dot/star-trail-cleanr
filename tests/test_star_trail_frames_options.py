@@ -297,3 +297,61 @@ def test_saved_frames_and_growing_trail_follow_the_frame_range():
         assert len(list(plain.glob("*.png"))) == 40, "no range set: every frame, as before"
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def test_saved_frames_carry_the_look_so_a_plain_lighten_stack_gives_the_trail():
+    """Bruce, 2026-12-17: the saved frames are for another program (After Effects, StarStaX), so
+    each one must have Comet / Fading Ends / Brightness built in. A lighten-max of the saved
+    frames must equal the app's own stack of the same frames."""
+    import os
+    import shutil
+    import cv2
+    import numpy as np
+    import make_share_clip as M
+    root = Path(tempfile.mkdtemp())
+    try:
+        src = root / "cleaned"
+        src.mkdir()
+        for i in range(30):
+            img = np.full((20, 90, 3), 10, np.uint8)
+            img[10, 2 + 2 * i] = (250, 250, 250)
+            img[5, 80 - 2 * i] = (180, 200, 250)
+            cv2.imwrite(str(src / f"f_{i:02d}.png"), img)
+        names = sorted(p.name for p in src.glob("*.png"))
+
+        def lighten(folder):
+            acc = None
+            for n in sorted(os.listdir(folder)):
+                im = cv2.imread(str(Path(folder) / n)).astype(int)
+                acc = im if acc is None else np.maximum(acc, im)
+            return acc
+
+        out = root / "comet"
+        M.bake_frames(str(src), names, str(out), comet_tail=0.5)
+        ref = M._comet_stack_fullres(str(src), names, 15).astype(int)
+        assert np.abs(lighten(out) - ref).max() <= 2, "comet: saved frames stack to the comet trail"
+        assert cv2.imread(str(out / "f_00.png")).max() < 100, "the oldest frame is dimmed"
+        assert cv2.imread(str(out / "f_29.png")).max() == 250, "the newest frame is untouched"
+
+        out = root / "taper"
+        M.bake_frames(str(src), names, str(out), taper=0.2)
+        ref = M._taper_stack_fullres(str(src), names, 0.2).astype(int)
+        assert np.abs(lighten(out) - ref).max() <= 2, "fading ends: saved frames stack to the trail"
+
+        out = root / "bright"
+        M.bake_frames(str(src), names, str(out), brightness_stops=1.0)
+        plain = lighten(src)
+        assert (lighten(out) >= plain).all() and (lighten(out) > plain).any(), "brightness is built in"
+
+        # through the full save path, with a range, Gap Fill off
+        sv = root / "saved"
+        M.make_star_trail(str(src), str(root / "t.png"), out_format="tif8", comet_tail=0.5,
+                          trim_start=0, trim_end=0, save_frames_dir=str(sv))
+        assert len(list(sv.glob("*.png"))) == 30
+        assert cv2.imread(str(sv / "f_00.png")).max() < 100, "saved through the app: comet is in the frame"
+        plainsv = root / "plainsaved"
+        M.make_star_trail(str(src), str(root / "u.png"), out_format="tif8", save_frames_dir=str(plainsv))
+        assert (cv2.imread(str(plainsv / "f_00.png")) == cv2.imread(str(src / "f_00.png"))).all(), \
+            "no look picked: the saved frames are plain copies"
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
