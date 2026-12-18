@@ -10445,13 +10445,17 @@ class StarTrailPanel(QWidget):
         _fr.addWidget(QLabel("Save to:"))
         self._frames_path = QLineEdit(os.path.join(self._cleaned or "", "star_trail_frames"))
         _fr.addWidget(self._frames_path, 1)
-        self._frames_choose_btn = QPushButton("Choose Folder")
+        self._frames_choose_btn = QPushButton("Browse\u2026")     # same look as the main page's
+        self._frames_choose_btn.setFixedHeight(34)
+        self._frames_choose_btn.setStyleSheet(_secondary_btn_css())
         self._frames_choose_btn.clicked.connect(self._choose_frames_folder)
         _fr.addWidget(self._frames_choose_btn)
         # Open the Save to folder right from here (like the main page's Open Folder), greyed out
         # until the folder exists. It replaces the Open Frames Folder button that used to appear
         # under the progress bar after a build (Bruce, 2026-12-17).
         self._frames_open_btn = QPushButton("Open Folder")
+        self._frames_open_btn.setFixedHeight(34)
+        self._frames_open_btn.setStyleSheet(_secondary_btn_css())
         self._frames_open_btn.clicked.connect(
             lambda: _open_folder_in_file_manager(self._frames_path.text().strip()))
         _fr.addWidget(self._frames_open_btn)
