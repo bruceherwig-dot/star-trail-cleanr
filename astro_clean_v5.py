@@ -2552,6 +2552,17 @@ def main():
                     step_timer.count("neighbor.find", "pieces_added")
                     print(f"  Second look: frame {frame_files_all[i].name}: added a line "
                           f"{int(_pc[4])} px long at x {_bx0}-{_bx1}, y {_by0}-{_by1}", flush=True)
+                    if logger is not None:
+                        logger.log({
+                            "type": "second_look_added",
+                            "frame": frame_files_all[i].stem,
+                            "frame_idx": i,
+                            "bbox": [int(_bx0), int(_by0), int(_bx1), int(_by1)],
+                            "length_px": int(_pc[4]),
+                            "level": int(_pc[5]),
+                            "mask_pixels": int((seg > 0).sum()),
+                            "corners": corners,
+                        })
         except Exception as e:
             print(f"  WARN: second look failed and was skipped ({e})", flush=True)
         if n_second:

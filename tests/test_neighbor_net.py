@@ -116,6 +116,17 @@ def test_the_second_look_is_on_for_everyone_with_a_developer_off_switch():
     assert "frame_files_all[i].name" in eng and "added a line" in eng, "each addition is logged"
 
 
+def test_each_addition_is_written_to_the_developer_run_log_and_explained_in_its_legend():
+    from modules.run_logger import LOG_LEGEND
+    eng = (REPO / "astro_clean_v5.py").read_text(encoding="utf-8")
+    start = eng.index("Step 1f - Second look")
+    block = eng[start:eng.index("_tacc(\"second_look_s\"", start)]
+    assert '"type": "second_look_added"' in block, "an addition writes a run-log record"
+    for field in ('"frame"', '"bbox"', '"length_px"', '"level"', '"corners"'):
+        assert field in block, f"the record says {field}"
+    assert "second_look_added" in LOG_LEGEND["record_types"], "the log's own legend explains the record"
+
+
 def test_how_long_a_line_must_be_scales_with_the_photo():
     from modules.neighbor_net import find_pieces, LONG_FRACTION, MID_FRACTION
     p, c, n = _three_frames()                         # 1300 px wide: bars are 95 and 57 px, floored at 100
