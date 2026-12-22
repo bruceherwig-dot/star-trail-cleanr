@@ -224,6 +224,15 @@ STEPS = {
         "Checking if a fixed-looking detection is really a bright trail",
         "Before a detection that repeats in nearby frames is thrown out as a fixed object, checks whether it is much brighter than the sky around it, which means a real trail.",
         {"kept_as_bright": "detections kept as bright trails", "judged_static": "detections judged to be fixed objects"}),
+    # ---- second look for long lines --------------------------------------------------------
+    "neighbor.find": (
+        "Second look for long lines",
+        "Compares each frame with the one before and the one after to catch long thin lines the AI missed, such as a satellite or airplane that is in this frame only.",
+        {"squares_looked_at": "640 pixel squares examined",
+         "thin_shapes_seen": "long thin shapes found before the length and brightness check",
+         "pieces_returned": "pieces kept as lines",
+         "pieces_added": "lines added to the cleaning mask because the AI had not marked them",
+         "pieces_already_marked": "lines skipped because the AI had already marked them"}),
     # ---- repair ----------------------------------------------------------------------------
     "repair.fill_method": (
         "How each trail was filled in",

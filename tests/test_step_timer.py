@@ -118,7 +118,8 @@ def test_every_recorded_step_has_a_plain_english_entry():
     must say what it is for, in plain words, in modules/step_guide.py."""
     from modules import step_guide
     code = "\n".join(_src(f) for f in ("modules/detect_pipeline.py", "modules/repair.py",
-                                       "modules/hot_pixels.py", "astro_clean_v5.py"))
+                                       "modules/hot_pixels.py", "modules/neighbor_net.py",
+                                       "astro_clean_v5.py"))
     recorded = set(re.findall(r'(?:_st|step_timer|_step_timer)\.(?:add|step|count)\(\s*"([a-z]+\.[a-z_]+)"', code))
     assert recorded, "found no recorded steps: the scan is broken"
     missing = sorted(n for n in recorded if n not in step_guide.STEPS)

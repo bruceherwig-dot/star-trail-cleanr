@@ -358,6 +358,8 @@ _GAP_FILL_SEC_PER_MP = 0.18
 # 20 MP, about 0.5 s a frame, plus a whole-run check of 17.1 s once per run, spread over the
 # frames: about 0.08 s a frame on a 222-frame run).
 _SPECKS_SEC_PER_MP = 0.031
+# Second look for long lines: about 0.48 s a frame at 20 megapixels (measured 2026-12-21).
+_SECOND_LOOK_SEC_PER_MP = 0.024
 _EST_SEC_PER_MP_DEFAULT = 0.22   # unknown format -> overall median of the above
 
 
@@ -2265,6 +2267,8 @@ class CleanerWorker(QThread):
                              if getattr(self, "gap_fill", False) else 0.0)
             _gap_fill_spf += (_SPECKS_SEC_PER_MP * megapixels * machine_factor
                               if getattr(self, "remove_specks", False) else 0.0)
+            # The second look for long lines runs on every clean (about 12% of a frame's time).
+            _gap_fill_spf += _SECOND_LOOK_SEC_PER_MP * megapixels * machine_factor
             seeded_sec_per_frame += _gap_fill_spf
 
             est_processing_start_t = None   # set when first frame tick fires
@@ -3956,6 +3960,7 @@ class MainWindow(QMainWindow):
 
             # (Trail look controls — thickness + comet mode — moved to the
             # post-run Star Trail window, applied on demand there.)
+
 
         layout.addStretch()
 

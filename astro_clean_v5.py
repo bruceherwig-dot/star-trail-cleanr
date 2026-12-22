@@ -1026,6 +1026,12 @@ def main():
                              "cleaned frame just before it is written, so stars are short dashes "
                              "and a stack of the frames has no gaps (modules/gapfill.py). Off by "
                              "default; takes about 3-4 s a frame.")
+    parser.add_argument("--no-second-look", action="store_true",
+                        help="Turn OFF the second look for long lines (for A/B tests only). It is on "
+                             "for every clean: each frame is compared with the one before and after to "
+                             "catch long thin lines (satellites, planes) the AI missed, and they are "
+                             "added to the cleaning mask (modules/neighbor_net.py). A supplement to "
+                             "the AI, not a replacement.")
     parser.add_argument("--remove-specks", action="store_true",
                         help="Remove sky hot pixels and colored specks from every photo "
                              "before Gap Fill and before it is written")
@@ -2497,6 +2503,60 @@ def main():
             print(f"\nStep 1e - kept {n_movers} moving dash(es) the star-size rule would have dropped "
                   f"(no partner in the neighbouring frames)", flush=True)
     _tacc("mover_rescue_s", time.perf_counter() - _t0)
+
+    # Step 1f - Second look for long lines (on unless --no-second-look). A satellite or plane is in THIS frame and in
+    # neither neighbour, so frame minus neighbours leaves it standing while the stars cancel
+    # (modules/neighbor_net.py). Only lines the AI has not already marked are added, and only on the sky.
+    # Added like a rescued mover: into the mask, the repair outlines and the export. Each is logged.
+    _t0 = time.perf_counter()
+    if not getattr(args, "no_second_look", False):
+        from modules import neighbor_net
+        _grey = {}
+
+        def _g(j):
+            if j not in _grey:
+                _grey[j] = frames_8bit_all[j] if frames_8bit_all[j].ndim == 2 else frames_8bit_all[j].max(axis=2)
+                for _old in [k for k in _grey if k < j - 2]:
+                    del _grey[_old]
+            return _grey[j]
+
+        n_second = 0
+        try:
+            for i in range(core_start, min(core_end, len(frames_8bit_all))):
+                _p = _g(i - 1) if i - 1 >= 0 else None
+                _n = _g(i + 1) if i + 1 < len(frames_8bit_all) else None
+                _pieces = neighbor_net.find_pieces(_g(i), _p, _n, sky_mask)
+                for _pc in _pieces:
+                    _bx0, _by0, _bx1, _by1 = _pc[:4]
+                    _near = masks_all[i][max(_by0 - 6, 0):_by1 + 7, max(_bx0 - 6, 0):_bx1 + 7]
+                    if (_near > 0).any():
+                        step_timer.count("neighbor.find", "pieces_already_marked")
+                        continue
+                    _pm = neighbor_net.piece_mask(_g(i), _p, _n, _pc)
+                    if _pm is None:
+                        continue
+                    _r0, _c0, _piece = _pm
+                    seg = np.zeros((h, w), dtype=np.uint8)
+                    seg[_r0:_r0 + _piece.shape[0], _c0:_c0 + _piece.shape[1]] = _piece
+                    if sky_mask is not None:
+                        seg = apply_sky_mask(seg, sky_mask)
+                    if not (seg > 0).any():
+                        continue
+                    _cnt, _ = cv2.findContours(seg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    _pts = np.concatenate(_cnt).reshape(-1, 2)
+                    corners = [[int(x), int(y)] for x, y in cv2.boxPoints(cv2.minAreaRect(_pts))]
+                    masks_all[i] = np.maximum(masks_all[i], seg)
+                    segs_all[i].append(BoxMask.from_full(seg))
+                    corners_all[i].append(corners)
+                    n_second += 1
+                    step_timer.count("neighbor.find", "pieces_added")
+                    print(f"  Second look: frame {frame_files_all[i].name}: added a line "
+                          f"{int(_pc[4])} px long at x {_bx0}-{_bx1}, y {_by0}-{_by1}", flush=True)
+        except Exception as e:
+            print(f"  WARN: second look failed and was skipped ({e})", flush=True)
+        if n_second:
+            print(f"\nStep 1f - second look added {n_second} long line(s) the AI had not marked", flush=True)
+    _tacc("second_look_s", time.perf_counter() - _t0)
 
     # Write all detect records now that static FP suppression is complete.
     # final_trail_components is computed here (post-suppression) from masks_all.

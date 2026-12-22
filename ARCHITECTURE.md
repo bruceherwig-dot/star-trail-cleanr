@@ -156,6 +156,14 @@ Detection: `detect_trails.py`, `detect_pipeline.py`, `trail_grouper.py`,
   real trail is kept and only star-sized pieces are dropped.
 - `mover_rescue.py`: keeps a plane's strobe dash that the star-size rule would
   otherwise throw away.
+- `neighbor_net.py`: the "second look for long lines". After detection and the static
+  filter, and before repair, each frame is compared with the one before and after. Anything
+  long and thin that only THIS frame has (a satellite or plane the AI missed) is added to the
+  cleaning mask. On for every clean (`--no-second-look` turns it off for tests). It is a net
+  under the AI, not a replacement: only long lines count (length is a fraction of the photo's
+  long side), the sky mask keeps it off the ground, and lines the AI already marked are skipped.
+  Each addition prints "Second look: frame ... added a line ..." in the run output, and the
+  timing table shows `neighbor.find` with pieces found, added and already marked.
 - `static_filter_helpers.py`: checks for the step that throws out fixed objects
   (rooflines, fence posts) without throwing out a bright trail lying across them.
 - `box_mask.py`: holds each trail's mask as just the small box it covers, not a
