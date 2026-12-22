@@ -146,3 +146,116 @@ def test_a_faint_long_line_is_found():
     _draw_line(c, 200, 500, 700, 530, level=45)       # 500 px, faint: long lines count at any brightness
     pieces = find_pieces(c, p, n)
     assert _hits(pieces, 200, 500, 700, 530), "a long faint line is found, as frame 50's satellite is"
+
+
+# ---- 2026-12-22: fixes and speed-ups from the Codex review (runs/codex_review_second_look/report.md) ----
+
+def test_the_fast_grey_conversion_gives_the_same_picture_as_the_slow_way():
+    from modules.neighbor_net import _as_gray8
+    rng = np.random.default_rng(5)
+    img = rng.integers(0, 256, (90, 120, 3), dtype=np.uint8)
+    assert np.array_equal(_as_gray8(img), img.max(axis=2))
+    sliced = np.asfortranarray(img)                                  # not C-contiguous: takes the plain path
+    assert np.array_equal(_as_gray8(sliced), img.max(axis=2))
+    two = img[:, :, 0].copy()
+    assert _as_gray8(two) is two or np.array_equal(_as_gray8(two), two)
+
+
+def test_the_quiet_square_shortcut_gives_the_exact_same_noise_number():
+    rng = np.random.default_rng(6)
+    for frac in (0.55, 0.8, 0.99, 1.0):
+        t = (rng.random((640, 640)) * 12).astype(np.uint8)
+        t[rng.random(t.shape) < frac] = 0                            # more than half zeros
+        slow = np.median(np.abs(t.astype(np.int16) - np.median(t))) * 1.4826 + 1e-3
+        assert np.count_nonzero(t) * 2 < t.size and slow == 1e-3
+
+
+def test_a_stray_star_in_the_box_is_not_added_to_the_mask():
+    from modules.neighbor_net import find_pieces, piece_mask
+    p, c, n = _three_frames()
+    _draw_line(c, 200, 300, 600, 500)                                # diagonal: its box has empty corners
+    c[470:476, 230:236] = 200                                        # a leftover bright blob in the box's corner, far from the line
+    piece = [pc for pc in find_pieces(c, p, n) if _hits([pc], 200, 300, 600, 500)][0]
+    r0, c0, m = piece_mask(c, p, n, piece)
+    full = np.zeros((H, W), np.uint8)
+    full[r0:r0 + m.shape[0], c0:c0 + m.shape[1]] = m
+    assert full[400, 400] > 0, "the line is in the mask"
+    assert full[472, 232] == 0, "the stray blob in the corner is not"
+
+
+def test_the_ground_is_kept_out_of_the_mask_even_after_the_widening():
+    from modules.neighbor_net import find_pieces, piece_mask
+    p, c, n = _three_frames()
+    _draw_line(c, 200, 300, 700, 330)
+    sky = np.ones((H, W), np.uint8)
+    sky[322:, :] = 0                                                 # "ground" starts right under the line
+    piece = [pc for pc in find_pieces(c, p, n, sky_mask=sky) if _hits([pc], 200, 300, 700, 330)][0]
+    r0, c0, m = piece_mask(c, p, n, piece, sky_mask=sky)
+    full = np.zeros((H, W), np.uint8)
+    full[r0:r0 + m.shape[0], c0:c0 + m.shape[1]] = m
+    assert (full[322:, :] > 0).sum() == 0, "no mask pixel on the ground"
+    assert (full[:322, :] > 0).sum() > 0, "the sky part of the line is still there"
+
+
+def test_a_neighbour_of_the_wrong_size_is_ignored_and_a_wrong_size_sky_mask_is_an_error():
+    from modules.neighbor_net import find_pieces
+    p, c, n = _three_frames()
+    _draw_line(c, 200, 300, 700, 330)
+    odd = np.zeros((H // 2, W // 2), np.uint8)                       # a different size: says nothing about this frame
+    assert _hits(find_pieces(c, odd, n), 200, 300, 700, 330), "the good neighbour alone still finds the line"
+    assert find_pieces(c, odd, odd) == [], "no usable neighbour: nothing to say"
+    try:
+        find_pieces(c, p, n, sky_mask=np.ones((H - 1, W), np.uint8))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a sky mask of the wrong size must be an error, not a silent mismatch")
+
+
+def _band(x0, x1, y0=20, y1=34, shape=(60, 700)):
+    m = np.zeros(shape, np.uint8)
+    m[y0:y1, x0:x1] = 255
+    return m
+
+
+def test_a_line_the_ai_marked_only_in_part_gets_its_unmarked_stretch_added():
+    from modules.neighbor_net import uncovered_parts
+    piece = _band(50, 600)                                           # a 550 px line
+    covered = _band(50, 250, 22, 32)                                 # the AI marked the first 200 px, a bit narrower
+    parts = uncovered_parts(piece, covered)
+    assert len(parts) == 1, "one unmarked stretch"
+    assert parts[0][27, 580] > 0, "it reaches the far end of the line"
+    assert parts[0][27, 100] == 0, "it does not redo what the AI marked"
+    assert parts[0][27, 249] > 0, "it overlaps the AI outline by a few pixels, so no seam is left between them"
+
+
+def test_a_line_the_ai_already_covers_adds_nothing_even_if_our_outline_is_a_bit_wider():
+    from modules.neighbor_net import uncovered_parts
+    assert uncovered_parts(_band(50, 600), _band(40, 610, 24, 30)) == [], "only thin edge slivers are left"
+
+
+def test_a_short_leftover_is_not_worth_adding():
+    from modules.neighbor_net import uncovered_parts
+    assert uncovered_parts(_band(50, 600), _band(50, 540)) == [], "a 60 px stub is below the 100 px line floor"
+
+
+def test_the_second_piece_of_a_long_satellite_is_not_blocked_by_the_first():
+    from modules.neighbor_net import uncovered_parts
+    second = _band(300, 650)                                         # runs on from where the first piece ended
+    first_added = _band(50, 400)                                     # already in the cleaning mask
+    parts = uncovered_parts(second, first_added)
+    assert len(parts) == 1 and parts[0][27, 640] > 0, "the tail beyond the first piece is added (Francesco frame 54)"
+
+
+def test_additions_are_all_or_nothing_and_a_bad_line_cannot_stop_the_rest():
+    eng = (REPO / "astro_clean_v5.py").read_text(encoding="utf-8")
+    start = eng.index("Step 1f - Second look")
+    block = eng[start:eng.index('_tacc("second_look_s"', start)]
+    assert "uncovered_parts(" in block, "the engine subtracts what is already marked"
+    assert "piece_mask(_g(i), _p, _n, _pc, sky_mask=sky_mask)" in block, "ground is blanked before the widening"
+    assert block.index("_new_mask = np.maximum") < block.index("masks_all[i] = _new_mask") \
+        < block.index("segs_all[i].append(_new_box)") < block.index("corners_all[i].append(corners)"), \
+        "all three replacements are built first, then added together"
+    assert block.count("except Exception") >= 3, "a bad frame, a bad line and a log failure are each caught alone"
+    assert "pieces_failed" in block and "n_second_failed" in block, "failures are counted and reported"
+    assert 'neighbor_net._as_gray8(frames_8bit_all[j])' in block, "the fast grey conversion is used"

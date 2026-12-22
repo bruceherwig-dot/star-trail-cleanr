@@ -358,8 +358,9 @@ _GAP_FILL_SEC_PER_MP = 0.18
 # 20 MP, about 0.5 s a frame, plus a whole-run check of 17.1 s once per run, spread over the
 # frames: about 0.08 s a frame on a 222-frame run).
 _SPECKS_SEC_PER_MP = 0.031
-# Second look for long lines: about 0.48 s a frame at 20 megapixels (measured 2026-12-21).
-_SECOND_LOOK_SEC_PER_MP = 0.024
+# Second look for long lines: about 0.07 s a frame at 20 megapixels (measured 2026-12-22 after the
+# speed-up: 1.34 s per batch of 20, down from 9.0 s; it was 0.48 s a frame, 0.024 here, on 2026-12-21).
+_SECOND_LOOK_SEC_PER_MP = 0.004
 _EST_SEC_PER_MP_DEFAULT = 0.22   # unknown format -> overall median of the above
 
 

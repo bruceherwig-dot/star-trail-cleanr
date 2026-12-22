@@ -231,8 +231,9 @@ STEPS = {
         {"squares_looked_at": "640 pixel squares examined",
          "thin_shapes_seen": "long thin shapes found before the length and brightness check",
          "pieces_returned": "pieces kept as lines",
-         "pieces_added": "lines added to the cleaning mask because the AI had not marked them",
-         "pieces_already_marked": "lines skipped because the AI had already marked them"}),
+         "pieces_added": "stretches of line added to the cleaning mask because the AI had not marked them (a line the AI marked only in part adds its unmarked stretch)",
+         "pieces_already_marked": "lines skipped because the AI had already marked all but a short stretch",
+         "pieces_failed": "lines that hit an error and were skipped, so nothing half-finished was added (should be zero)"}),
     # ---- repair ----------------------------------------------------------------------------
     "repair.fill_method": (
         "How each trail was filled in",

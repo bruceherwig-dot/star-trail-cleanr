@@ -33,9 +33,24 @@ WHY IT IS BUILT THIS WAY (all measured on real sets, 2026-12-21):
   * No straight line (Hough) test: any long thin connected shape counts, so wavy and zigzag long
     lines are caught too (a straight-line test missed all of those).
   * Real result, Francesco Gerardi 220 frames: found exactly the three satellites the model misses
-    (frames 50, 54, 55) and nothing else the model's masks do not cover. About 0.3 seconds a frame in
-    the module at 5472 by 3648 (about 0.48 s with the mask work, around 12% of a clean). The sky mask
-    matters: bushes and wavy painted lines on the ground gave false alarms on other sets.
+    (frames 50, 54, 55) and nothing else the model's masks do not cover. The sky mask matters: bushes
+    and wavy painted lines on the ground gave false alarms on other sets.
+
+CHANGES 2026-12-22 (from a Codex review, runs/codex_review_second_look/report.md, all measured):
+  * SPEED: grey picture made with a split-and-max (20 times faster, same pixels), brightness measured only
+    for shapes long enough to count, and the noise number skipped on squares that are mostly zero (the
+    answer is provably the same). Same pieces and masks on 40 real frames; the step went from 9.0 s to
+    1.3 s per batch of 20 frames of 5472 by 3648 (0.07 s a frame, about 1.5% of a clean).
+  * A LINE THE AI MARKED ONLY IN PART used to be skipped whole, and the second piece of a long satellite
+    was blocked by the first (Francesco frame 54: the mask stopped at x 1158, the satellite runs to 1601).
+    uncovered_parts() now subtracts what is already marked and adds every unmarked stretch of 100 px or more.
+  * THE MASK IS THE LINE ONLY: piece_mask keeps the long island and what touches it, not stray stars in
+    the box, and blanks the ground before and after the widening when it is given the sky mask.
+  * NEIGHBOUR OF ANOTHER SIZE is ignored; a sky mask of the wrong size is an error. The engine adds each
+    line all-or-nothing, and one bad frame or line cannot stop the rest.
+  * KNOWN LIMITS (parked): the length bars are judged per 640 pixel square, so on photos over about 8,700
+    pixels a faint long line can fall below the bar; overlapping squares can return one line as several
+    pieces (harmless now: the covered part is subtracted).
 
 HOW TO SEE WHEN IT FIRES. The engine prints one line per addition ("Second look: frame ... added a
 line N px long at x ..., y ...") and "Step 1f" with the total. The timing table shows `neighbor.find`
@@ -84,7 +99,12 @@ def _as_gray8(img):
     a = np.asarray(img)
     if a.dtype != np.uint8:
         a = (a >> 8).astype(np.uint8) if a.dtype == np.uint16 else np.clip(a, 0, 255).astype(np.uint8)
-    return a if a.ndim == 2 else a.max(axis=2)
+    if a.ndim == 2:
+        return a
+    if a.ndim == 3 and a.shape[2] == 3 and a.flags["C_CONTIGUOUS"]:
+        b, g, r = cv2.split(a)                 # same answer as a.max(axis=2), about 20 times faster
+        return cv2.max(cv2.max(b, g), r)
+    return a.max(axis=2)
 
 
 def find_pieces(frame, prev_frame, next_frame, sky_mask=None):
@@ -107,9 +127,16 @@ def find_pieces(frame, prev_frame, next_frame, sky_mask=None):
         ker = np.ones((SLACK, SLACK), np.uint8)
         diff = None
         for n in neighbours:
-            d = cv2.subtract(cur, cv2.dilate(_as_gray8(n), ker))      # brighter here than around the same spot there
+            g = _as_gray8(n)
+            if g.shape != cur.shape:
+                continue                                              # a neighbour of another size says nothing about this frame
+            d = cv2.subtract(cur, cv2.dilate(g, ker))                 # brighter here than around the same spot there
             diff = d if diff is None else cv2.min(diff, d)            # and brighter than BOTH neighbours
+        if diff is None:
+            return []
         if sky_mask is not None:
+            if np.asarray(sky_mask).shape[:2] != cur.shape:
+                raise ValueError(f"sky mask is {np.asarray(sky_mask).shape[:2]} but the frame is {cur.shape}")
             diff = cv2.bitwise_and(diff, diff, mask=(np.asarray(sky_mask) > 0).astype(np.uint8))
         h, w = diff.shape
         long_bar = max(MIN_LINE_PX, LONG_FRACTION * max(h, w))
@@ -121,7 +148,10 @@ def find_pieces(frame, prev_frame, next_frame, sky_mask=None):
                 t = cv2.GaussianBlur(diff[y:y + TILE, x:x + TILE], (0, 0), 1.5)
                 if t.max() < 8:
                     continue                                          # nothing anywhere near bright enough
-                mad = np.median(np.abs(t.astype(np.int16) - np.median(t))) * 1.4826 + 1e-3
+                if np.count_nonzero(t) * 2 < t.size:
+                    mad = 1e-3                                        # most of the square is exactly zero: median and MAD are both 0 (same number, much cheaper)
+                else:
+                    mad = np.median(np.abs(t.astype(np.int16) - np.median(t))) * 1.4826 + 1e-3
                 b = (t > max(6, 3.5 * mad)).astype(np.uint8)
                 b = cv2.dilate(b, np.ones((5, 5), np.uint8))          # bridge small gaps so a wavy line stays one piece
                 n_comp, lab, st, _ = cv2.connectedComponentsWithStats(b)
@@ -131,39 +161,98 @@ def find_pieces(frame, prev_frame, next_frame, sky_mask=None):
                     if not (area / max(1.0, extent) < THIN_AREA_PER_LENGTH and area < MAX_AREA):
                         continue                                      # too fat: a star cluster or a smear
                     s.count("thin_shapes_seen")
+                    if extent < mid_bar:
+                        continue                                      # too short either way: no need to measure its brightness
                     m = lab[yy:yy + ch, xx:xx + cw] == i
                     level = float(np.percentile(t[yy:yy + ch, xx:xx + cw][m], 90))
-                    if extent >= long_bar or (extent >= mid_bar and level >= MID_LEVEL):
+                    if extent >= long_bar or level >= MID_LEVEL:
                         pieces.append((x + xx, y + yy, x + xx + cw, y + yy + ch, extent, level))
         s.count("pieces_returned", len(pieces))
         return pieces
 
 
-def piece_mask(frame, prev_frame, next_frame, piece, pad=6):
+def piece_mask(frame, prev_frame, next_frame, piece, pad=6, sky_mask=None):
     """A tight mask of the bright pixels of one piece, for repair to clean.
 
     Returns (r0, c0, mask) where mask is a small uint8 array (255 on the line) whose top-left corner is
     row r0, column c0 of the frame, or None when nothing is left. Uses the same difference as
     find_pieces, measured only inside the piece's box (plus `pad`), keeps the pixels well above the
     noise, then widens them by a few pixels so repair covers the line's soft edge.
+
+    Only the line itself is kept (fixed 2026-12-22 after a Codex review): the box can also hold a
+    leftover star or a bit of ground, so every separate bright island in it is looked at and only the
+    long ones, plus anything touching them (a gap in a faint line), survive. If `sky_mask` is given
+    (nonzero = sky) the ground is blanked BEFORE the difference is widened and again AFTER, so the
+    widening cannot leak ground into the mask.
     """
-    x0, y0, x1, y1, _extent, level = piece
+    x0, y0, x1, y1, extent, level = piece
     cur = _as_gray8(frame)
     h, w = cur.shape
     X0, Y0, X1, Y1 = max(x0 - pad, 0), max(y0 - pad, 0), min(x1 + pad + 1, w), min(y1 + pad + 1, h)
     ker = np.ones((SLACK, SLACK), np.uint8)
+    sky = None
+    if sky_mask is not None:
+        sky = (np.asarray(sky_mask)[Y0:Y1, X0:X1] > 0).astype(np.uint8)
     diff = None
     for n in (prev_frame, next_frame):
         if n is None:
             continue
         g = _as_gray8(n)
+        if g.shape != cur.shape:
+            continue                                  # a neighbour of another size says nothing about this frame
         d = cv2.subtract(cur[Y0:Y1, X0:X1], cv2.dilate(g[Y0:Y1, X0:X1], ker))
         diff = d if diff is None else cv2.min(diff, d)
     if diff is None:
         return None
+    if sky is not None:
+        diff = cv2.bitwise_and(diff, diff, mask=sky)
     t = cv2.GaussianBlur(diff, (0, 0), 1.5)
     b = (t > max(6.0, 0.35 * level)).astype(np.uint8)
     b = cv2.dilate(b, np.ones((7, 7), np.uint8))
+    if sky is not None:
+        b = cv2.bitwise_and(b, sky)
+    if not b.any():
+        return None
+    n_comp, lab, st, _ = cv2.connectedComponentsWithStats(b)
+    if n_comp > 2:                                    # more than one island: keep the line, drop the strays
+        seed_len = max(30.0, 0.15 * float(extent))
+        seeds = np.zeros(n_comp, bool)
+        for i in range(1, n_comp):
+            seeds[i] = np.hypot(st[i, cv2.CC_STAT_WIDTH], st[i, cv2.CC_STAT_HEIGHT]) >= seed_len
+        if seeds.any():
+            near = cv2.dilate(seeds[lab].astype(np.uint8), np.ones((25, 25), np.uint8)) > 0
+            keep = np.zeros(n_comp, bool)
+            keep[np.unique(lab[near])] = True         # islands that touch the dilated seeds
+            keep[0] = False
+            b = keep[lab].astype(np.uint8)
     if not b.any():
         return None
     return Y0, X0, (b * 255).astype(np.uint8)
+
+
+def uncovered_parts(piece, covered, min_len=None, margin=15):
+    """The stretches of a piece's mask that nothing has marked yet.
+
+    piece: the small mask from piece_mask (255 on the line). covered: a same-size array, nonzero where the
+    cleaning mask already covers (the AI's outlines, or an earlier piece of the same line).
+    The covered part is widened by `margin` pixels (the AI's outline is not as wide as ours, so its edges
+    must not count as "new"), subtracted, and every leftover stretch at least `min_len` long (default
+    MIN_LINE_PX) is returned as its own small mask, grown back to touch the covered part so no gap is left
+    between the old outline and the new one. An empty list means the line is already marked.
+    (Fixed 2026-12-22: a line the AI marked only in part used to be skipped whole, and the second piece of
+    a long satellite was blocked by the first. Frame 54 of Francesco's set stopped at x 1158 of 1601.)
+    """
+    if min_len is None:
+        min_len = MIN_LINE_PX
+    k = np.ones((margin, margin), np.uint8)
+    have = (np.asarray(covered) > 0).astype(np.uint8)
+    left = ((np.asarray(piece) > 0) & ~(cv2.dilate(have, k) > 0)).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(left)
+    parts = []
+    for i in range(1, n):
+        if np.hypot(st[i, cv2.CC_STAT_WIDTH], st[i, cv2.CC_STAT_HEIGHT]) < min_len:
+            continue
+        grow = cv2.dilate((lab == i).astype(np.uint8), np.ones((margin + 5, margin + 5), np.uint8)) > 0   # a little past the margin: the new stretch overlaps the old outline by a few pixels, no seam
+        parts.append((((np.asarray(piece) > 0) & grow).astype(np.uint8)) * 255)
+    return parts
+

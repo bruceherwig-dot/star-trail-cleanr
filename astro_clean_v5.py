@@ -2515,56 +2515,77 @@ def main():
 
         def _g(j):
             if j not in _grey:
-                _grey[j] = frames_8bit_all[j] if frames_8bit_all[j].ndim == 2 else frames_8bit_all[j].max(axis=2)
+                _grey[j] = neighbor_net._as_gray8(frames_8bit_all[j])    # brightest channel, once per frame
                 for _old in [k for k in _grey if k < j - 2]:
                     del _grey[_old]
             return _grey[j]
 
         n_second = 0
-        try:
-            for i in range(core_start, min(core_end, len(frames_8bit_all))):
+        n_second_failed = 0
+        for i in range(core_start, min(core_end, len(frames_8bit_all))):
+            try:
                 _p = _g(i - 1) if i - 1 >= 0 else None
                 _n = _g(i + 1) if i + 1 < len(frames_8bit_all) else None
                 _pieces = neighbor_net.find_pieces(_g(i), _p, _n, sky_mask)
-                for _pc in _pieces:
-                    _bx0, _by0, _bx1, _by1 = _pc[:4]
-                    _near = masks_all[i][max(_by0 - 6, 0):_by1 + 7, max(_bx0 - 6, 0):_bx1 + 7]
-                    if (_near > 0).any():
-                        step_timer.count("neighbor.find", "pieces_already_marked")
-                        continue
-                    _pm = neighbor_net.piece_mask(_g(i), _p, _n, _pc)
+            except Exception as e:
+                n_second_failed += 1
+                print(f"  WARN: second look skipped frame {frame_files_all[i].name} ({e})", flush=True)
+                continue
+            for _pc in _pieces:
+                _bx0, _by0, _bx1, _by1 = _pc[:4]
+                try:
+                    # Fixed 2026-12-22: a line the AI marked only in part used to be skipped WHOLE, and a
+                    # second piece of the same satellite was blocked by the first. Now the part that is
+                    # already covered is subtracted and every unmarked stretch of 100 px or more is added.
+                    _pm = neighbor_net.piece_mask(_g(i), _p, _n, _pc, sky_mask=sky_mask)
                     if _pm is None:
                         continue
                     _r0, _c0, _piece = _pm
-                    seg = np.zeros((h, w), dtype=np.uint8)
-                    seg[_r0:_r0 + _piece.shape[0], _c0:_c0 + _piece.shape[1]] = _piece
-                    if sky_mask is not None:
-                        seg = apply_sky_mask(seg, sky_mask)
-                    if not (seg > 0).any():
+                    _hh, _ww = _piece.shape
+                    _tails = neighbor_net.uncovered_parts(_piece, masks_all[i][_r0:_r0 + _hh, _c0:_c0 + _ww])
+                    if not _tails:
+                        step_timer.count("neighbor.find", "pieces_already_marked")
                         continue
-                    _cnt, _ = cv2.findContours(seg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                    _pts = np.concatenate(_cnt).reshape(-1, 2)
-                    corners = [[int(x), int(y)] for x, y in cv2.boxPoints(cv2.minAreaRect(_pts))]
-                    masks_all[i] = np.maximum(masks_all[i], seg)
-                    segs_all[i].append(BoxMask.from_full(seg))
-                    corners_all[i].append(corners)
-                    n_second += 1
-                    step_timer.count("neighbor.find", "pieces_added")
-                    print(f"  Second look: frame {frame_files_all[i].name}: added a line "
-                          f"{int(_pc[4])} px long at x {_bx0}-{_bx1}, y {_by0}-{_by1}", flush=True)
-                    if logger is not None:
-                        logger.log({
-                            "type": "second_look_added",
-                            "frame": frame_files_all[i].stem,
-                            "frame_idx": i,
-                            "bbox": [int(_bx0), int(_by0), int(_bx1), int(_by1)],
-                            "length_px": int(_pc[4]),
-                            "level": int(_pc[5]),
-                            "mask_pixels": int((seg > 0).sum()),
-                            "corners": corners,
-                        })
-        except Exception as e:
-            print(f"  WARN: second look failed and was skipped ({e})", flush=True)
+                    for _sub in _tails:
+                        seg = np.zeros((h, w), dtype=np.uint8)
+                        seg[_r0:_r0 + _hh, _c0:_c0 + _ww] = _sub
+                        if sky_mask is not None:
+                            seg = apply_sky_mask(seg, sky_mask)
+                        if not (seg > 0).any():
+                            continue
+                        _cnt, _ = cv2.findContours(seg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                        _pts = np.concatenate(_cnt).reshape(-1, 2)
+                        corners = [[int(x), int(y)] for x, y in cv2.boxPoints(cv2.minAreaRect(_pts))]
+                        _new_mask = np.maximum(masks_all[i], seg)           # build all three first ...
+                        _new_box = BoxMask.from_full(seg)
+                        masks_all[i] = _new_mask                            # ... then add them together
+                        segs_all[i].append(_new_box)
+                        corners_all[i].append(corners)
+                        n_second += 1
+                        step_timer.count("neighbor.find", "pieces_added")
+                        print(f"  Second look: frame {frame_files_all[i].name}: added a line "
+                              f"{int(_pc[4])} px long at x {_bx0}-{_bx1}, y {_by0}-{_by1}", flush=True)
+                        try:
+                            if logger is not None:
+                                logger.log({
+                                    "type": "second_look_added",
+                                    "frame": frame_files_all[i].stem,
+                                    "frame_idx": i,
+                                    "bbox": [int(_bx0), int(_by0), int(_bx1), int(_by1)],
+                                    "length_px": int(_pc[4]),
+                                    "level": int(_pc[5]),
+                                    "mask_pixels": int((seg > 0).sum()),
+                                    "corners": corners,
+                                })
+                        except Exception as e:
+                            print(f"  WARN: could not write the second look log record ({e})", flush=True)
+                except Exception as e:
+                    n_second_failed += 1
+                    step_timer.count("neighbor.find", "pieces_failed")
+                    print(f"  WARN: second look skipped one line on frame {frame_files_all[i].name} ({e})", flush=True)
+        if n_second_failed:
+            print(f"  WARN: second look skipped {n_second_failed} frame(s) or line(s) because of errors; "
+                  f"everything it did add is complete", flush=True)
         if n_second:
             print(f"\nStep 1f - second look added {n_second} long line(s) the AI had not marked", flush=True)
     _tacc("second_look_s", time.perf_counter() - _t0)
