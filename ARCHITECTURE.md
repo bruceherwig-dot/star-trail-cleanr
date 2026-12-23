@@ -140,6 +140,7 @@ the code.
 | `star_trail_cleanr.py` | The desktop app: every window, tab, and control, plus run orchestration. Large because it is the whole interface. Does no image work. |
 | `astro_clean_v5.py` | The cleaning engine. Command-line program, one batch per invocation. **This is the live engine.** |
 | `make_share_clip.py` | Star trail stacks and the before/after video. Also run as a worker process. |
+| `fast_preview.py` | The "Fast Preview" button on the Main page: ONE quick star trail picture from the ORIGINALS with single-frame airplane and satellite lines taken out (brighter than both neighbouring frames, line search, lighten-max stack). No AI, plain NumPy/OpenCV, runs as a worker process (`--cleanr-worker`), writes only `STC Extras/STC_fast_preview.jpg`, never cleaned frames. It can miss long faint dotted lines; the full clean is the finished version. Evidence and timings: `runs/fast_stage1`. |
 | `timelapse_maker.py` | Timelapse rendering. |
 | `mask_painter.py` | The foreground-mask painting window. |
 | `build_helper.py` | PyInstaller packaging. Touch with care: dropping a `--collect-all` line here breaks the frozen app for every new install while working perfectly from source. |

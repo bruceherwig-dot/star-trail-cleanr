@@ -925,6 +925,9 @@ SCRIPT = os.path.join(_base, "astro_clean_v5.py")
 # process via this script, re-invoked the same way as the cleaning engine
 # (--cleanr-worker).
 SHARE_SCRIPT = os.path.join(_base, "make_share_clip.py")
+# "Fast Preview" (one quick star trail picture, no AI, no cleaned frames) runs in its own
+# process via this script, re-invoked the same way (--cleanr-worker).
+FAST_PREVIEW_SCRIPT = os.path.join(_base, "fast_preview.py")
 # Human-readable names for each share-render kind, used in the run-screen status
 # lines ("Your ... is ready." / "Could not create the ...").
 _SHARE_KIND_LABELS = {
@@ -3354,6 +3357,70 @@ class ShareRenderThread(QThread):
             self.failed.emit(self._kind, str(e))
 
 
+class FastPreviewThread(QThread):
+    """Runs the Fast Preview worker (fast_preview.py) in its OWN process and reports
+    progress. It only waits on that process, so the window never freezes and a crash in
+    the worker cannot take the app down. The worker prints `FASTPREVIEW n/total` lines,
+    then `FASTPREVIEW_DONE <path>` or `FASTPREVIEW_ERROR <message>`."""
+    progress = Signal(int, int)   # (frames done, total)
+    done = Signal(str, str)       # (picture path, seconds taken)
+    failed = Signal(str)          # (plain-English reason)
+
+    def __init__(self, manifest, folder, output, parent=None):
+        """Remember the frame list file, the photo folder and the output folder."""
+        super().__init__(parent)
+        self._args = ["--manifest", manifest, "--folder", folder, "--output", output]
+        self._proc = None
+        self._stopped = False
+
+    def stop(self):
+        """Ask the worker process to quit (used when the window closes)."""
+        self._stopped = True
+        try:
+            if self._proc is not None and self._proc.poll() is None:
+                self._proc.terminate()
+        except Exception:
+            pass
+
+    def run(self):
+        """Start the worker and read its progress lines until it ends."""
+        import subprocess
+        try:
+            if getattr(sys, "frozen", False):
+                cmd = [sys.executable, "--cleanr-worker", FAST_PREVIEW_SCRIPT] + self._args
+            else:
+                cmd = [sys.executable, "-u", FAST_PREVIEW_SCRIPT] + self._args
+            self._proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace")
+            out_path, seconds, err, tail = "", "", "", []
+            for line in self._proc.stdout:
+                line = line.strip()
+                tail = (tail + [line])[-6:]
+                if line.startswith("FASTPREVIEW_DONE "):
+                    out_path = line[len("FASTPREVIEW_DONE "):]
+                elif line.startswith("FASTPREVIEW_TIME "):
+                    seconds = line[len("FASTPREVIEW_TIME "):]
+                elif line.startswith("FASTPREVIEW_ERROR "):
+                    err = line[len("FASTPREVIEW_ERROR "):]
+                elif line.startswith("FASTPREVIEW "):
+                    try:
+                        d, t = line[len("FASTPREVIEW "):].split("/")
+                        self.progress.emit(int(d), int(t))
+                    except ValueError:
+                        pass
+            self._proc.wait()
+            if self._stopped:
+                return
+            if self._proc.returncode == 0 and out_path:
+                self.done.emit(out_path, seconds)
+            else:
+                self.failed.emit(err or " ".join(tail)[-300:] or "the preview stopped unexpectedly")
+        except Exception as e:
+            if not self._stopped:
+                self.failed.emit(str(e))
+
+
 class _PulseBanner(QWidget):
     """The navy header bar. While a cleaning run is going it fades slowly
     between its normal navy and a lighter blue (one full cycle every 2.4
@@ -5588,6 +5655,33 @@ class MainWindow(QMainWindow):
         self._setup_timelapse_btn.clicked.connect(self._open_timelapse_from_setup)
         btn_row.addWidget(self._setup_timelapse_btn, 3)
         layout.addLayout(btn_row)
+
+        # Fast Preview: one quick picture of the whole night with the plane and satellite
+        # lines taken out, made from the ORIGINALS in minutes. No AI, no cleaned frames; the
+        # full clean above stays the finished version.
+        fast_row = QHBoxLayout()
+        fast_row.setSpacing(16)
+        self._fast_btn = QPushButton("Fast Preview")
+        self._fast_btn.setFixedHeight(40)
+        self._fast_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {BRAND_HEADING_BLUE}; color: white; font-size: 17px; "
+            f"font-weight: bold; border-radius: 6px; border: none; padding: 0 18px; }}"
+            f"QPushButton:hover {{ background-color: {BRAND_HEADING_HOVER}; }}"
+            f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; }}"
+        )
+        self._fast_btn.setToolTip(
+            "A quick look: one star trail picture with airplane and satellite lines taken "
+            "out, made in minutes with no AI and no cleaned frames.\n"
+            "It can miss long, faint, dotted lines. Clean My Stars! is the finished version.")
+        self._fast_btn.clicked.connect(self._run_fast_preview)
+        fast_row.addWidget(self._fast_btn, 4)
+        fast_note = QLabel("A quick look, in minutes. Can miss faint dotted lines; "
+                           "Clean My Stars! is the finished version.")
+        fast_note.setWordWrap(True)
+        fast_note.setStyleSheet("color: gray; font-size: 12px;")
+        fast_row.addWidget(fast_note, 6)
+        layout.addLayout(fast_row)
+        self._fast_thread = None
 
         scroll = QScrollArea()
         scroll.setWidget(page)
@@ -8699,6 +8793,93 @@ class MainWindow(QMainWindow):
         # before any cleaning, so it is available whenever either folder has images.
         self._setup_timelapse_btn.setEnabled(
             has_files or folder_has_image_frames(self._folder_input.text().strip()))
+
+    def _run_fast_preview(self):
+        """Setup page "Fast Preview" button. Builds one quick star trail picture from the
+        ORIGINAL frames (the range chosen in Step 4) with single-frame airplane and satellite
+        lines taken out, in a separate process (fast_preview.py). Writes only
+        STC_fast_preview.jpg in the output folder's "STC Extras"; it never writes cleaned
+        frames and never touches the cleaning run. Opens the picture when done."""
+        if self._fast_thread is not None and self._fast_thread.isRunning():
+            return
+        self._error_label.setText("")
+        folder = self._folder_input.text().strip()
+        if not folder or not os.path.isdir(folder):
+            self._error_label.setText("Choose the folder with your frames in Step 1 first.")
+            return
+        output = self._output_input.text().strip() or os.path.join(folder, "cleaned")
+        from modules.io_safe import same_folder
+        if same_folder(output, folder):
+            self._error_label.setText(
+                "The output folder is your photo folder. Pick a different one in Step 2.")
+            return
+        sel = self._step4_selection() if self._step4_folder == folder else None
+        if sel is None:
+            try:
+                from modules.frame_list import ordered_frame_list
+                sel = ordered_frame_list(folder)
+            except Exception:
+                sel = []
+        if len(sel) < 3:
+            self._error_label.setText("Fast Preview needs at least 3 frames in the chosen range.")
+            return
+        try:
+            import tempfile
+            from modules.frame_list import write_manifest
+            fd, manifest = tempfile.mkstemp(prefix="stc_fast_preview_", suffix=".txt")
+            os.close(fd)
+            write_manifest(manifest, sel)
+        except Exception as e:
+            self._error_label.setText(f"Could not start the preview: {e}")
+            return
+        self._fast_manifest = manifest
+        self._fast_total = len(sel)
+        self._fast_btn.setEnabled(False)
+        self._run_btn.setEnabled(False)
+        self._fast_btn.setText(f"Fast Preview: 0 of {len(sel)}")
+        th = FastPreviewThread(manifest, folder, output, self)
+        th.progress.connect(self._on_fast_progress)
+        th.done.connect(self._on_fast_done)
+        th.failed.connect(self._on_fast_failed)
+        self._fast_thread = th
+        th.start()
+
+    def _fast_finish_ui(self):
+        """Put the setup page back after a Fast Preview ends (either way)."""
+        self._fast_btn.setText("Fast Preview")
+        self._fast_btn.setEnabled(True)
+        self._run_btn.setEnabled(True)
+        try:
+            os.remove(self._fast_manifest)
+        except Exception:
+            pass
+
+    def _on_fast_progress(self, done, total):
+        """Show how far the preview is on the button itself."""
+        self._fast_btn.setText(f"Fast Preview: {done} of {total}")
+
+    def _on_fast_done(self, path, seconds):
+        """The picture is saved: say so and open it."""
+        self._fast_finish_ui()
+        took = ""
+        try:
+            took = f" in {float(seconds):.0f} seconds"
+        except ValueError:
+            pass
+        self._error_label.setText("")
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QMessageBox.information(
+            self, "Fast Preview is ready",
+            f"Your quick star trail is saved{took}:\n\n{path}\n\n"
+            "This is a quick look. It can miss long, faint, dotted lines. "
+            "Clean My Stars! gives the finished version.")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _on_fast_failed(self, msg):
+        """The preview did not finish: say why, in plain words."""
+        self._fast_finish_ui()
+        self._error_label.setText(f"Fast Preview did not finish: {msg}")
 
     def _open_output_from_setup(self):
         """Setup page "Open Cleaned Folder" button. Open the output folder
