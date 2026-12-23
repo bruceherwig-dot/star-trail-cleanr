@@ -331,3 +331,9 @@ def test_the_saved_picture_opens_by_itself_after_the_ready_panel_shows():
     opened = block.index("QTimer.singleShot(400")
     assert opened > shown and "QUrl.fromLocalFile(path)" in block[opened:], \
         "the picture must open after the panel shows, so it lands on top"
+
+
+def test_the_ready_panel_says_how_many_frames_went_in():
+    src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
+    block = src[src.index("def _show_fast_done_dialog"):src.index("def _on_fast_failed")]
+    assert 'getattr(self, "_fast_total"' in block and "frame{'s' if _n != 1 else ''}" in block

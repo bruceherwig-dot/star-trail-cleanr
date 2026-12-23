@@ -9060,6 +9060,9 @@ class MainWindow(QMainWindow):
             took = f"Made in {_s // 60}m {_s % 60}s." if _s >= 60 else f"Made in {_s}s."
         except ValueError:
             pass
+        _n = int(getattr(self, "_fast_total", 0) or 0)
+        if _n:
+            took = f"{_n} frame{'s' if _n != 1 else ''}. {took}".strip()
         dlg = QDialog(self)
         dlg.setWindowTitle("TURBO")
         dlg.setMinimumWidth(520)
@@ -9086,7 +9089,7 @@ class MainWindow(QMainWindow):
         where.setTextInteractionFlags(Qt.TextSelectableByMouse)
         where.setStyleSheet(f"color: {CARD_TEXT}; font-size: 13px; background: transparent;")
         v.addWidget(where)
-        note = QLabel("TURBO is quicker but less thorough than DEEP CLEAN, which also saves cleaned frames.")
+        note = QLabel("TURBO is fast, not perfect. For the full clean and cleaned frames, use DEEP CLEAN.")
         note.setWordWrap(True)
         note.setAlignment(Qt.AlignCenter)
         note.setStyleSheet("color: gray; font-size: 14px; background: transparent;")
