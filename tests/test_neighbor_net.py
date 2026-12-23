@@ -259,3 +259,42 @@ def test_additions_are_all_or_nothing_and_a_bad_line_cannot_stop_the_rest():
     assert block.count("except Exception") >= 3, "a bad frame, a bad line and a log failure are each caught alone"
     assert "pieces_failed" in block and "n_second_failed" in block, "failures are counted and reported"
     assert 'neighbor_net._as_gray8(frames_8bit_all[j])' in block, "the fast grey conversion is used"
+
+
+# ---- 2026-12-23: the cut-off part of a line (Francesco frame 50 left a 150 px stub) ----
+
+def _wide_frames(width=3000):
+    """Like _three_frames but wide enough that the length bars (fractions of the long side) are not tiny."""
+    def one(shift):
+        rng = np.random.default_rng(7)
+        img = (rng.random((H, width)) * 10 + 20).astype(np.uint8)
+        for y, x in zip(rng.integers(10, H - 10, 600), rng.integers(10, width - 20, 600)):
+            img[y - 1:y + 2, x + shift:x + shift + 3] = 200
+        return img
+    return one(0), one(3), one(6)
+
+
+def test_a_faint_tail_that_continues_a_counted_line_is_counted_too():
+    from modules.neighbor_net import find_pieces
+    p, c, n = _wide_frames()
+    _draw_line(c, 1500, 400, 1950, 420, level=180)     # long and bright: counts on its own
+    _draw_line(c, 1342, 392, 1492, 399, level=45)      # 150 px, faint, ends 8 px short of it: too weak alone
+    pieces = find_pieces(c, p, n)
+    assert _hits(pieces, 1500, 400, 1950, 420), "the bright line is found"
+    assert _hits(pieces, 1342, 392, 1440, 399), "its faint tail is part of the same line, so it is counted"
+
+
+def test_a_faint_short_line_far_from_any_counted_line_is_still_ignored():
+    from modules.neighbor_net import find_pieces
+    p, c, n = _wide_frames()
+    _draw_line(c, 1500, 400, 1950, 420, level=180)
+    _draw_line(c, 400, 200, 550, 207, level=45)        # same faint 150 px shape, nowhere near it
+    assert not _hits(find_pieces(c, p, n), 400, 200, 550, 207), "only a continuation joins a counted line"
+
+
+def test_a_strong_line_cut_by_two_squares_gives_no_new_pieces_from_the_join_rule():
+    from modules.neighbor_net import find_pieces
+    p, c, n = _wide_frames()
+    _draw_line(c, 1000, 400, 1450, 420, level=180)     # two overlapping squares both see this strong line
+    boxes = {tuple(round(v) for v in q[:4]) for q in find_pieces(c, p, n) if _hits([q], 1000, 400, 1450, 420)}
+    assert len(boxes) <= 2, f"the join rule must not invent extra pieces for a line that already counted ({boxes})"

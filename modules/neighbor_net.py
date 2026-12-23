@@ -78,6 +78,7 @@ LONG_FRACTION = 400 / 5472.0   # a piece this long (diagonal of its box) counts 
 MID_FRACTION = 240 / 5472.0    # a piece this long counts only if it is also bright enough
 MID_LEVEL = 30                 # how bright (90th percentile of the difference) a mid length piece must be
 MIN_LINE_PX = 100              # the bars never drop below this, so a tiny photo cannot get a tiny bar
+JOIN_GAP = 20                  # a shorter or fainter shape this close to a piece that passed is part of the same line
 THIN_AREA_PER_LENGTH = 34   # a thin shape has fewer than this many pixels per pixel of length
 MAX_AREA = 30000    # anything bigger is a smear or a cloud, not a line
 
@@ -142,6 +143,7 @@ def find_pieces(frame, prev_frame, next_frame, sky_mask=None):
         long_bar = max(MIN_LINE_PX, LONG_FRACTION * max(h, w))
         mid_bar = max(MIN_LINE_PX, MID_FRACTION * max(h, w))
         pieces = []
+        held = []          # thin shapes too short or too faint to count alone: kept in case they continue a piece that counts
         for y in _tile_starts(h, TILE, STRIDE):
             for x in _tile_starts(w, TILE, STRIDE):
                 s.count("squares_looked_at")
@@ -161,13 +163,41 @@ def find_pieces(frame, prev_frame, next_frame, sky_mask=None):
                     if not (area / max(1.0, extent) < THIN_AREA_PER_LENGTH and area < MAX_AREA):
                         continue                                      # too fat: a star cluster or a smear
                     s.count("thin_shapes_seen")
-                    if extent < mid_bar:
-                        continue                                      # too short either way: no need to measure its brightness
+                    if extent < MIN_LINE_PX:
+                        continue                                      # too short to be part of anything worth adding
                     m = lab[yy:yy + ch, xx:xx + cw] == i
                     level = float(np.percentile(t[yy:yy + ch, xx:xx + cw][m], 90))
-                    if extent >= long_bar or level >= MID_LEVEL:
-                        pieces.append((x + xx, y + yy, x + xx + cw, y + yy + ch, extent, level))
+                    piece = (x + xx, y + yy, x + xx + cw, y + yy + ch, extent, level)
+                    if extent >= long_bar or (extent >= mid_bar and level >= MID_LEVEL):
+                        pieces.append(piece)
+                    else:
+                        held.append(piece)
+        # A line that crosses the edge between two squares is cut in two, and the cut-off part can be too
+        # short or too faint to pass alone (Francesco frame 50, 2026-12-23: 505 px passed, the other 292 px
+        # at level 25 did not, and it stayed in the picture as a 150 px stub). A held shape that touches a
+        # piece that passed is the same line, so it counts too. Repeats so a chain of pieces all join.
+        joined = 0
+        grew = True
+        while grew and held:
+            grew = False
+            for hp in held[:]:
+                near = [q for q in pieces
+                        if hp[0] <= q[2] + JOIN_GAP and hp[2] >= q[0] - JOIN_GAP
+                        and hp[1] <= q[3] + JOIN_GAP and hp[3] >= q[1] - JOIN_GAP]
+                if not near:
+                    continue
+                held.remove(hp)
+                grew = True
+                area_hp = max(1, (hp[2] - hp[0]) * (hp[3] - hp[1]))
+                inside = any(min(hp[2], q[2]) > max(hp[0], q[0]) and min(hp[3], q[3]) > max(hp[1], q[1])
+                             and (min(hp[2], q[2]) - max(hp[0], q[0])) * (min(hp[3], q[3]) - max(hp[1], q[1])) >= 0.8 * area_hp
+                             for q in near)
+                if not inside:                                        # not already inside the piece it touches (the overlap of two squares)
+                    pieces.append(hp)
+                    joined += 1
         s.count("pieces_returned", len(pieces))
+        if joined:
+            s.count("pieces_joined_to_a_counted_line", joined)
         return pieces
 
 
