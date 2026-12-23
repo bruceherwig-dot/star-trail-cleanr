@@ -2,6 +2,17 @@
 
 ---
 
+## v3.28-beta
+This release makes TURBO nicer to finish with and brings the FAQ tab up to date.
+
+- **New: your TURBO picture opens by itself.** After you choose where to save it, the picture opens in your usual image app, on top of the "ready" panel. Open Picture is still there if you want to open it again.
+- **Improved: the TURBO ready panel** now says how many frames went in ("276 frames. Made in 2m 58s."), and its note reads "TURBO is fast, not perfect. For the full clean and cleaned frames, use DEEP CLEAN."
+- **Improved: the note under the TURBO button** reads "Quick cleaned star trail picture. Doesn't save frames."
+- **Improved: the FAQ tab.** The workflow list follows the main page (Choose Your Photos, Create Foreground Mask, Save Your Cleaned Photos, Clean My Stars, Star Trail & Timelapse), there is a short "TURBO or DEEP CLEAN?" question, and one line says how TURBO finds trails.
+- **Smoke tests:** 1,163 passing.
+
+---
+
 ## v3.27-beta
 This release brings TURBO, a fast way to get a finished star trail picture, and teaches DEEP CLEAN to catch more of the long satellite and plane lines. It also fixes TURBO stopping when a finished picture sits in your photo folder, and adds a close button with a save question to the Foreground Mask window.
 
