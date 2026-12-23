@@ -145,3 +145,149 @@ def test_a_bright_double_line_in_one_frame_comes_out_of_the_stack():
         st = cv2.imread(str(td / "out" / "STC Extras" / "STC_fast_preview.jpg")).max(2)
         assert st[450, 700 + 15:700 + 20].max() < 80 and st[450, 716 + 15:716 + 20].max() < 80, \
             "the bright double line is still in the stack"
+
+
+# ── the Main page: TURBO / DEEP CLEAN, and Stop ───────────────────────────────
+
+def test_turbo_can_be_stopped_and_leaves_nothing_behind():
+    import time
+    sys.path.insert(0, str(REPO / "tests"))
+    import qt_offscreen
+    import star_trail_cleanr as S
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    d = Path(tempfile.mkdtemp())
+    rng = np.random.RandomState(5)
+    for i in range(40):
+        cv2.imwrite(str(d / f"IMG_{i:04d}.jpg"), rng.randint(8, 16, size=(1000, 1500, 3)).astype(np.uint8))
+    keys = ("last_input_dir", "frame_limit", "window_geometry")
+    saved = {k: S.SETTINGS.value(k) for k in keys}
+    w = S.MainWindow()
+    try:
+        assert w._run_btn.text() == "DEEP CLEAN" and w._fast_btn.text() == "TURBO"
+        w._folder_input.setText(str(d))
+        w._update_frame_count()
+        t = time.time()
+        while not w._step4_ordered and time.time() - t < 15:
+            app.processEvents()
+            time.sleep(0.05)
+        out = d / "cleaned"
+        w._output_input.setText(str(out))
+        asked = []
+        w._ask_turbo_save_path = lambda start, name: asked.append(1) or ""
+        w._fast_btn.click()
+        assert w._fast_btn.text().startswith("Stop"), w._fast_btn.text()
+        assert not w._run_btn.isEnabled(), "DEEP CLEAN must be off while TURBO runs"
+        w._fast_btn.click()                                   # Stop
+        assert w._fast_btn.text() == "TURBO" and w._fast_btn.isEnabled() and w._run_btn.isEnabled()
+        assert "stopped" in w._error_label.text().lower()
+        assert not w._fast_thread.isRunning()
+        assert not list(out.rglob("STC_fast_preview*.jpg")), "stopping must save nothing"
+        assert not asked, "Save As must never open before the picture exists"
+        assert w._fast_tmp_dir is None, "the temporary picture folder must be cleaned up"
+    finally:
+        qt_offscreen.join_qt_threads(w, app)
+        for k, v in saved.items():
+            if v is None:
+                S.SETTINGS.remove(k)
+            else:
+                S.SETTINGS.setValue(k, v)
+
+
+def test_save_as_writes_exactly_the_chosen_file_and_nothing_else():
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        fr = td / "frames"
+        fr.mkdir()
+        paths, _line = _night(fr)
+        manifest = td / "m.txt"
+        manifest.write_text("\n".join(map(str, paths)) + "\n", encoding="utf-8")
+        target = td / "pictures" / "night_TURBO.jpg"
+        r = subprocess.run([sys.executable, str(REPO / "fast_preview.py"), "--manifest", str(manifest),
+                            "--folder", str(fr), "--output", str(td / "cleaned"),
+                            "--save-as", str(target)], capture_output=True, text=True, timeout=240)
+        assert r.returncode == 0 and f"FASTPREVIEW_DONE {target}" in r.stdout, r.stdout + r.stderr
+        assert [p.name for p in target.parent.iterdir()] == ["night_TURBO.jpg"], "only the chosen file"
+        assert not (td / "cleaned").exists(), "nothing is created in the output folder"
+
+
+def test_the_save_place_may_not_be_the_photo_or_cleaned_folder():
+    import star_trail_cleanr as S
+    photos, cleaned, other = "/data/night", "/data/night/cleaned", "/data/pictures"
+    problem = S.MainWindow._turbo_save_problem
+    assert problem(photos + "/x_TURBO.jpg", photos, cleaned)
+    assert problem(cleaned + "/x_TURBO.jpg", photos, cleaned)
+    assert not problem(other + "/x_TURBO.jpg", photos, cleaned)
+    assert not problem("/data/x_TURBO.jpg", photos, cleaned), "the folder holding the night is fine"
+
+
+def test_show_in_finder_selects_the_file_not_just_the_folder():
+    import star_trail_cleanr as S
+    calls = []
+    real_run, real_platform = S.subprocess.run, S.sys.platform
+    S.subprocess.run = lambda cmd, **k: calls.append(cmd)
+    try:
+        S.sys.platform = "darwin"
+        assert S._reveal_file_in_file_manager("/pics/n_TURBO.jpg") is True
+        assert calls[-1] == ["open", "-R", "/pics/n_TURBO.jpg"], calls
+        S.sys.platform = "win32"
+        S._reveal_file_in_file_manager("/pics/n_TURBO.jpg")
+        assert calls[-1][0] == "explorer" and calls[-1][1] == "/select,", calls
+    finally:
+        S.subprocess.run, S.sys.platform = real_run, real_platform
+
+
+def _window_for_done_tests():
+    import star_trail_cleanr as S
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    w = S.MainWindow()
+    w._fast_btn.setEnabled(False)
+    w._fast_manifest = ""
+    w._fast_folder = "/data/night"
+    w._fast_output = "/data/night/cleaned"
+    tmp = Path(tempfile.mkdtemp(prefix="stc_turbo_"))
+    (tmp / "TURBO.jpg").write_bytes(b"jpegdata")
+    w._fast_tmp_dir = str(tmp)
+    w._show_fast_done_dialog = lambda dest, secs: setattr(w, "_shown", dest)
+    return S, app, w, tmp
+
+
+def test_save_as_opens_only_after_the_picture_exists_and_moves_it():
+    import qt_offscreen
+    S, app, w, tmp = _window_for_done_tests()
+    try:
+        dest = Path(tempfile.mkdtemp()) / "night_TURBO.jpg"
+        w._ask_turbo_save_path = lambda start, name: str(dest)
+        w._on_fast_done(str(tmp / "TURBO.jpg"), "5")
+        assert dest.read_bytes() == b"jpegdata" and w._shown == str(dest)
+        assert not tmp.exists(), "the temporary folder must be gone"
+    finally:
+        qt_offscreen.join_qt_threads(w, app)
+
+
+def test_cancelling_save_as_asks_before_discarding():
+    import qt_offscreen
+    S, app, w, tmp = _window_for_done_tests()
+    try:
+        answers = iter([False, True])                         # first "Save It", then "Discard"
+        dest = Path(tempfile.mkdtemp()) / "night_TURBO.jpg"
+        asks = []
+
+        def ask(start, name):
+            asks.append(1)
+            return "" if len(asks) == 1 else str(dest)        # cancel once, then choose a place
+        w._ask_turbo_save_path = ask
+        w._confirm_discard_turbo = lambda: next(answers)
+        w._on_fast_done(str(tmp / "TURBO.jpg"), "5")
+        assert len(asks) == 2 and dest.exists(), "choosing 'Save It' must ask again, then save"
+        S2, app2, w2, tmp2 = _window_for_done_tests()
+        try:
+            w2._ask_turbo_save_path = lambda start, name: ""
+            w2._confirm_discard_turbo = lambda: True
+            w2._on_fast_done(str(tmp2 / "TURBO.jpg"), "5")
+            assert not tmp2.exists() and "discarded" in w2._error_label.text().lower()
+        finally:
+            qt_offscreen.join_qt_threads(w2, app2)
+    finally:
+        qt_offscreen.join_qt_threads(w, app)

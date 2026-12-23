@@ -66,7 +66,7 @@ MAP OF THIS FILE (top to bottom; search for the names, line numbers drift)
     - header, tab bar (Main, FAQ, About, Settings), window size and position
     - "── FAQ tab", "── Settings tab", "── About tab"
     - "── Banner" and the update banner, the model update card, the NVIDIA banner
-    - "── Setup page"      the six numbered steps and the Clean My Stars! button
+    - "── Setup page"      the six numbered steps and the TURBO / DEEP CLEAN buttons
     - "── Process page"    the run screen: progress bars, Star Log, Cancel
     - "── Browse / validation", "── Step 4 Frame Range"   reacting to folder and
                             frame choices; checks before a run may start
@@ -331,6 +331,23 @@ def _open_folder_in_file_manager(path):
                    "Details were saved to the error log in your home folder "
                    "(.star_trail_cleanr/app_errors.log).")
         return False
+
+
+def _reveal_file_in_file_manager(path):
+    """Show a FILE in the OS file manager with the file itself selected. Mac: Finder's
+    reveal (open -R). Windows: Explorer's /select. Linux has no standard way to select a
+    file, so it opens the folder. Same failure handling as _open_folder_in_file_manager."""
+    try:
+        if sys.platform == "darwin":
+            subprocess.run(["open", "-R", path], check=True)
+            return True
+        if sys.platform == "win32":
+            subprocess.run(["explorer", "/select,", os.path.normpath(path)])  # exit code is 1 even on success
+            return True
+    except Exception as e:
+        _log_app_error("reveal file in file manager", exc=e, detail=f"path: {path}")
+        return _open_folder_in_file_manager(os.path.dirname(path))
+    return _open_folder_in_file_manager(os.path.dirname(path))
 
 
 # ── Run-time estimate: a calibrated ballpark ─────────────────────────────────
@@ -3366,10 +3383,13 @@ class FastPreviewThread(QThread):
     done = Signal(str, str)       # (picture path, seconds taken)
     failed = Signal(str)          # (plain-English reason)
 
-    def __init__(self, manifest, folder, output, parent=None):
-        """Remember the frame list file, the photo folder and the output folder."""
+    def __init__(self, manifest, folder, output, save_as="", parent=None):
+        """Remember the frame list file, the photo folder, the output folder and the exact
+        file the picture is to be saved as."""
         super().__init__(parent)
         self._args = ["--manifest", manifest, "--folder", folder, "--output", output]
+        if save_as:
+            self._args += ["--save-as", save_as]
         self._proc = None
         self._stopped = False
 
@@ -3390,9 +3410,13 @@ class FastPreviewThread(QThread):
                 cmd = [sys.executable, "--cleanr-worker", FAST_PREVIEW_SCRIPT] + self._args
             else:
                 cmd = [sys.executable, "-u", FAST_PREVIEW_SCRIPT] + self._args
+            if self._stopped:
+                return                # Stop was clicked before the worker even started
             self._proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace")
+            if self._stopped:         # Stop landed while the process was starting
+                self._proc.terminate()
             out_path, seconds, err, tail = "", "", "", []
             for line in self._proc.stdout:
                 line = line.strip()
@@ -3479,7 +3503,7 @@ class MainWindow(QMainWindow):
     It hosts a banner across the top and a four-tab area below it
     (Main / FAQ / About / Settings). The "Main" tab is itself a two-page
     stack: page 0 is the Setup form (pick folders, mask, format, then
-    "Clean My Stars!") and page 1 is the live processing view (progress bars,
+    "TURBO" / "DEEP CLEAN") and page 1 is the live processing view (progress bars,
     Star Log, run-complete dialog). It owns the CleanerWorker thread for a
     run and the separate MaskEditorWindow, and it runs three small background
     threads at startup (app-update check, model-update check, GPU detection)
@@ -3515,7 +3539,7 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(saved_geo)
         else:
             # First-time launch: open at the natural content height so all
-            # six steps AND the Clean My Stars button are visible without
+            # six steps AND the TURBO / DEEP CLEAN buttons are visible without
             # scrolling. Capped at 90% of available screen.
             screen = QApplication.primaryScreen()
             if screen:
@@ -5257,7 +5281,7 @@ class MainWindow(QMainWindow):
         folder (auto-filled to a "cleaned" subfolder), Step 3 optional
         foreground mask, Step 4 number of frames (plus dev-only start/end), Step
         5 output format + JPEG quality (plus dev-only model picker), Step 6 the
-        big "Clean My Stars!" button. Wraps it all in a scroll area, restores
+        big TURBO and DEEP CLEAN buttons. Wraps it all in a scroll area, restores
         persisted choices from QSettings, and wires change handlers. Added to
         the page stack as index 0."""
         page = QWidget()
@@ -5615,13 +5639,49 @@ class MainWindow(QMainWindow):
         self._error_label.setStyleSheet("color: red; font-size: 13px;")
         layout.addWidget(self._error_label)
 
-        layout.addSpacing(8)
 
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(16)
+        # "Clean My Stars!" is now a heading; the two ways to do it are TURBO (one quick star
+        # trail picture, no cleaned photos) and DEEP CLEAN (the full AI clean, saves every
+        # cleaned photo). TURBO runs fast_preview.py in its own process (see _run_fast_preview).
+        _h_clean = QLabel(f"<span style='font-size:19pt; font-weight:bold; color:{BRAND_HEADING_BLUE};'>Clean My Stars!</span>")
+        _h_clean.setTextFormat(Qt.RichText)
+        # The heading shares its line with the two results buttons (right side), so they are
+        # not under either mode and the page stays short enough to show both mode buttons
+        # without scrolling (Bruce, 2026-12-23).
+        head_row = QHBoxLayout()
+        head_row.setSpacing(16)
+        head_row.addWidget(_h_clean, 0, Qt.AlignBottom)
+        head_row.addStretch(1)
 
-        self._run_btn = QPushButton("Clean My Stars!")
-        self._run_btn.setFixedHeight(60)
+        def _mode_column(button, note_text):
+            col = QVBoxLayout()
+            col.setSpacing(4)
+            col.addWidget(button)
+            note = QLabel(note_text)
+            note.setWordWrap(True)
+            note.setAlignment(Qt.AlignHCenter)
+            note.setStyleSheet("color: gray; font-size: 12px;")
+            col.addWidget(note)
+            return col
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(16)
+
+        self._fast_btn = QPushButton("TURBO")
+        self._fast_btn.setFixedHeight(50)
+        self._fast_btn_css = (
+            f"QPushButton {{ background-color: {BRAND_HEADING_BLUE}; color: white; font-size: 26px; "
+            f"font-weight: bold; border-radius: 6px; border: none; }}"
+            f"QPushButton:hover {{ background-color: {BRAND_HEADING_HOVER}; }}"
+            f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; }}"
+        )
+        self._fast_btn.setStyleSheet(self._fast_btn_css)
+        self._fast_btn.clicked.connect(self._run_fast_preview)
+        mode_row.addLayout(_mode_column(
+            self._fast_btn, "One star trail picture, in minutes. Saves no cleaned photos."), 1)
+
+        self._run_btn = QPushButton("DEEP CLEAN")
+        self._run_btn.setFixedHeight(50)
         self._run_btn.setStyleSheet(
             f"QPushButton {{ background-color: {BRAND_RUN_GREEN}; color: white; font-size: 26px; "
             f"font-weight: bold; border-radius: 6px; border: none; }}"
@@ -5629,8 +5689,8 @@ class MainWindow(QMainWindow):
             f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; }}"
         )
         self._run_btn.clicked.connect(self._run)
-        btn_row.addWidget(self._run_btn, 4)      # 4:3:3 so the blue buttons' words keep a margin
-
+        mode_row.addLayout(_mode_column(
+            self._run_btn, "Cleans and saves every photo. More thorough; takes longer."), 1)
         self._setup_open_btn = QPushButton("Open Cleaned Folder")
         self._setup_open_btn.setFixedHeight(48)
         self._setup_open_btn.setStyleSheet(
@@ -5641,7 +5701,7 @@ class MainWindow(QMainWindow):
         )
         self._setup_open_btn.setEnabled(False)
         self._setup_open_btn.clicked.connect(self._open_output_from_setup)
-        btn_row.addWidget(self._setup_open_btn, 3)
+        head_row.addWidget(self._setup_open_btn)
 
         self._setup_timelapse_btn = QPushButton("Star Trail && Timelapse")
         self._setup_timelapse_btn.setFixedHeight(48)
@@ -5653,34 +5713,10 @@ class MainWindow(QMainWindow):
         )
         self._setup_timelapse_btn.setEnabled(False)
         self._setup_timelapse_btn.clicked.connect(self._open_timelapse_from_setup)
-        btn_row.addWidget(self._setup_timelapse_btn, 3)
-        layout.addLayout(btn_row)
-
-        # Fast Preview: one quick picture of the whole night with the plane and satellite
-        # lines taken out, made from the ORIGINALS in minutes. No AI, no cleaned frames; the
-        # full clean above stays the finished version.
-        fast_row = QHBoxLayout()
-        fast_row.setSpacing(16)
-        self._fast_btn = QPushButton("Fast Preview")
-        self._fast_btn.setFixedHeight(40)
-        self._fast_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {BRAND_HEADING_BLUE}; color: white; font-size: 17px; "
-            f"font-weight: bold; border-radius: 6px; border: none; padding: 0 18px; }}"
-            f"QPushButton:hover {{ background-color: {BRAND_HEADING_HOVER}; }}"
-            f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; }}"
-        )
-        self._fast_btn.setToolTip(
-            "A quick look: one star trail picture with airplane and satellite lines taken "
-            "out, made in minutes with no AI and no cleaned frames.\n"
-            "It can miss long, faint, dotted lines. Clean My Stars! is the finished version.")
-        self._fast_btn.clicked.connect(self._run_fast_preview)
-        fast_row.addWidget(self._fast_btn, 4)
-        fast_note = QLabel("A quick look, in minutes. Can miss faint dotted lines; "
-                           "Clean My Stars! is the finished version.")
-        fast_note.setWordWrap(True)
-        fast_note.setStyleSheet("color: gray; font-size: 12px;")
-        fast_row.addWidget(fast_note, 6)
-        layout.addLayout(fast_row)
+        head_row.addWidget(self._setup_timelapse_btn)
+        layout.addLayout(head_row)
+        layout.addLayout(mode_row)
+        layout.addSpacing(14)        # breathing room under the notes at the bottom of the page
         self._fast_thread = None
 
         scroll = QScrollArea()
@@ -7239,7 +7275,7 @@ class MainWindow(QMainWindow):
         return folder, output
 
     def _run(self):
-        """"Clean My Stars!" button handler — start a cleaning run.
+        """"DEEP CLEAN" button handler — start a cleaning run.
 
         Validates via _validate (bails on failure), resets all the
         processing-page widgets, switches to that page, starts the spinner and
@@ -8794,13 +8830,58 @@ class MainWindow(QMainWindow):
         self._setup_timelapse_btn.setEnabled(
             has_files or folder_has_image_frames(self._folder_input.text().strip()))
 
+    def _ask_turbo_save_path(self, start_dir, default_name):
+        """The "Save As" window TURBO opens before it starts. Returns the chosen path, or ""
+        if the person cancels. (A method of its own so tests can answer it.)"""
+        from PySide6.QtWidgets import QFileDialog
+        path, _flt = QFileDialog.getSaveFileName(
+            self, "Where should TURBO save your star trail?",
+            os.path.join(start_dir, default_name), "JPEG picture (*.jpg)")
+        return path
+
+    @staticmethod
+    def _turbo_save_problem(path, photo_folder, output_folder):
+        """Why this save place is not allowed, in plain words, or "" if it is fine. A picture
+        left in the photo folder or the cleaned folder would be taken for one of your frames
+        by the next clean or timelapse, so those two are refused."""
+        from modules.io_safe import same_folder
+        here = os.path.dirname(os.path.abspath(path))
+        for bad in (photo_folder, output_folder):
+            if bad and same_folder(here, bad):
+                return ("Please pick a different folder. A picture saved in your photo folder or "
+                        "your cleaned folder would be mistaken for one of your frames next time.")
+        return ""
+
+    def _choose_turbo_save_path(self, folder, output):
+        """Ask where to save, repeating until the place is allowed. "" means cancelled."""
+        bare = folder.rstrip("/\\")
+        parent = os.path.dirname(os.path.abspath(bare)) or folder
+        start = SETTINGS.value("turbo_save_dir", "") or ""
+        if not start or not os.path.isdir(str(start)):
+            start = parent
+        name = (os.path.basename(bare) or "night") + "_TURBO.jpg"
+        while True:
+            path = self._ask_turbo_save_path(str(start), name)
+            if not path:
+                return ""
+            if not path.lower().endswith((".jpg", ".jpeg")):
+                path += ".jpg"
+            problem = self._turbo_save_problem(path, folder, output)
+            if not problem:
+                SETTINGS.setValue("turbo_save_dir", os.path.dirname(os.path.abspath(path)))
+                return path
+            QMessageBox.warning(self, "Pick a different folder", problem)
+            start = parent
+
     def _run_fast_preview(self):
-        """Setup page "Fast Preview" button. Builds one quick star trail picture from the
-        ORIGINAL frames (the range chosen in Step 4) with single-frame airplane and satellite
-        lines taken out, in a separate process (fast_preview.py). Writes only
-        STC_fast_preview.jpg in the output folder's "STC Extras"; it never writes cleaned
-        frames and never touches the cleaning run. Opens the picture when done."""
+        """Setup page TURBO button. Builds one quick star trail picture from the ORIGINAL
+        frames (the range chosen in Step 4) with single-frame airplane and satellite lines
+        taken out, in a separate process (fast_preview.py). It makes the picture in a temporary spot, then asks where to save the
+        picture AFTER it is made (a Save As window) and writes only that one file; it never writes cleaned frames and never touches
+        the DEEP CLEAN run. While it runs the same button becomes "Stop"; clicking it ends
+        the worker and nothing is saved."""
         if self._fast_thread is not None and self._fast_thread.isRunning():
+            self._stop_fast_preview()
             return
         self._error_label.setText("")
         folder = self._folder_input.text().strip()
@@ -8821,8 +8902,16 @@ class MainWindow(QMainWindow):
             except Exception:
                 sel = []
         if len(sel) < 3:
-            self._error_label.setText("Fast Preview needs at least 3 frames in the chosen range.")
+            self._error_label.setText("TURBO needs at least 3 frames in the chosen range.")
             return
+        # The picture is made FIRST, in a temporary spot; the Save As window comes after it
+        # exists (_on_fast_done). Nothing is written to the person's folders until they choose.
+        import tempfile as _tf
+        self._fast_tmp_dir = _tf.mkdtemp(prefix="stc_turbo_")
+        save_as = os.path.join(self._fast_tmp_dir, "TURBO.jpg")
+        self._fast_save_as = save_as
+        self._fast_folder = folder
+        self._fast_output = output
         try:
             import tempfile
             from modules.frame_list import write_manifest
@@ -8830,23 +8919,38 @@ class MainWindow(QMainWindow):
             os.close(fd)
             write_manifest(manifest, sel)
         except Exception as e:
-            self._error_label.setText(f"Could not start the preview: {e}")
+            self._error_label.setText(f"Could not start TURBO: {e}")
             return
         self._fast_manifest = manifest
         self._fast_total = len(sel)
-        self._fast_btn.setEnabled(False)
         self._run_btn.setEnabled(False)
-        self._fast_btn.setText(f"Fast Preview: 0 of {len(sel)}")
-        th = FastPreviewThread(manifest, folder, output, self)
+        self._fast_btn.setStyleSheet(
+            "QPushButton { background-color: #b3261e; color: white; font-size: 26px; "
+            "font-weight: bold; border-radius: 6px; border: none; }"
+            "QPushButton:hover { background-color: #8c1d18; }")
+        self._fast_btn.setText(f"Stop (0 of {len(sel)})")
+        th = FastPreviewThread(manifest, folder, output, save_as, self)
         th.progress.connect(self._on_fast_progress)
         th.done.connect(self._on_fast_done)
         th.failed.connect(self._on_fast_failed)
         self._fast_thread = th
         th.start()
 
+    def _stop_fast_preview(self):
+        """The person clicked Stop while TURBO runs: end the worker now. The picture is only
+        ever written at the very end, so stopping leaves nothing half-saved."""
+        th = self._fast_thread
+        if th is not None and th.isRunning():
+            th.stop()
+            th.wait(5000)
+        self._fast_finish_ui()
+        self._fast_drop_tmp()
+        self._error_label.setText("TURBO stopped. Nothing was saved.")
+
     def _fast_finish_ui(self):
-        """Put the setup page back after a Fast Preview ends (either way)."""
-        self._fast_btn.setText("Fast Preview")
+        """Put the setup page back after TURBO ends (finished, stopped or failed)."""
+        self._fast_btn.setText("TURBO")
+        self._fast_btn.setStyleSheet(self._fast_btn_css)
         self._fast_btn.setEnabled(True)
         self._run_btn.setEnabled(True)
         try:
@@ -8855,31 +8959,125 @@ class MainWindow(QMainWindow):
             pass
 
     def _on_fast_progress(self, done, total):
-        """Show how far the preview is on the button itself."""
-        self._fast_btn.setText(f"Fast Preview: {done} of {total}")
+        """Show how far TURBO is on the button itself (it is also the Stop button)."""
+        self._fast_btn.setText(f"Stop ({done} of {total})")
 
-    def _on_fast_done(self, path, seconds):
-        """The picture is saved: say so and open it."""
+    def _fast_drop_tmp(self):
+        """Delete TURBO's temporary folder (the picture waiting for a Save As, or a stopped run)."""
+        import shutil
+        d = getattr(self, "_fast_tmp_dir", None)
+        if d:
+            shutil.rmtree(d, ignore_errors=True)
+            self._fast_tmp_dir = None
+
+    def _confirm_discard_turbo(self):
+        """The person cancelled Save As: ask whether to throw the picture away. True = discard.
+        (A method of its own so tests can answer it.)"""
+        box = QMessageBox(self)
+        box.setWindowTitle("Discard this TURBO picture?")
+        box.setText("Your TURBO picture hasn't been saved yet.")
+        keep = box.addButton("Save It", QMessageBox.AcceptRole)
+        box.addButton("Discard", QMessageBox.DestructiveRole)
+        box.setDefaultButton(keep)
+        box.exec()
+        return box.clickedButton() is not keep
+
+    def _on_fast_done(self, tmp_path, seconds):
+        """The picture exists (in a temporary spot). Now ask where to save it, move it
+        there, and show the "ready" panel. Cancelling asks whether to discard it."""
+        import shutil
         self._fast_finish_ui()
-        took = ""
-        try:
-            took = f" in {float(seconds):.0f} seconds"
-        except ValueError:
-            pass
         self._error_label.setText("")
+        dest = ""
+        while True:
+            dest = self._choose_turbo_save_path(self._fast_folder, self._fast_output)
+            if dest or self._confirm_discard_turbo():
+                break
+        if not dest:
+            self._fast_drop_tmp()
+            self._error_label.setText("TURBO picture discarded. Nothing was saved.")
+            return
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+            shutil.move(tmp_path, dest)
+        except Exception as e:
+            self._error_label.setText(f"Could not save the picture there: {e}")
+            self._fast_drop_tmp()
+            return
+        self._fast_drop_tmp()
+        self._show_fast_done_dialog(dest, seconds)
+
+    def _show_fast_done_dialog(self, path, seconds):
+        """The TURBO "ready" panel, in the same style as the run-complete box (no alert icon,
+        this is good news). Buttons: open the picture, show it in its folder, close."""
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
-        QMessageBox.information(
-            self, "Fast Preview is ready",
-            f"Your quick star trail is saved{took}:\n\n{path}\n\n"
-            "This is a quick look. It can miss long, faint, dotted lines. "
-            "Clean My Stars! gives the finished version.")
-        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        from PySide6.QtWidgets import QDialog
+        took = ""
+        try:
+            took = f"Made in {float(seconds):.0f} seconds."
+        except ValueError:
+            pass
+        dlg = QDialog(self)
+        dlg.setWindowTitle("TURBO")
+        dlg.setMinimumWidth(520)
+        dlg.setStyleSheet(f"QDialog {{ background-color: {LIGHT_PANEL_BG}; }}")
+        v = QVBoxLayout(dlg)
+        v.setContentsMargins(28, 24, 28, 20)
+        v.setSpacing(12)
+        header = QLabel("Your TURBO star trail is ready!")
+        hf = QFont()
+        hf.setPointSize(22)
+        hf.setBold(True)
+        header.setFont(hf)
+        header.setAlignment(Qt.AlignCenter)
+        header.setStyleSheet(f"color: {BRAND_HEADING_BLUE}; background: transparent;")
+        v.addWidget(header)
+        if took:
+            t = QLabel(took)
+            t.setAlignment(Qt.AlignCenter)
+            t.setStyleSheet(f"color: {CARD_TEXT}; font-size: 17px; background: transparent;")
+            v.addWidget(t)
+        where = QLabel(f"Saved to: {path}")
+        where.setWordWrap(True)
+        where.setAlignment(Qt.AlignCenter)
+        where.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        where.setStyleSheet(f"color: {CARD_TEXT}; font-size: 13px; background: transparent;")
+        v.addWidget(where)
+        note = QLabel("TURBO is quicker but less thorough than DEEP CLEAN, which also saves cleaned photos.")
+        note.setWordWrap(True)
+        note.setAlignment(Qt.AlignCenter)
+        note.setStyleSheet("color: gray; font-size: 14px; background: transparent;")
+        v.addWidget(note)
+        v.addSpacing(6)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        open_btn = QPushButton("Open Picture")
+        open_btn.setFixedHeight(44)
+        open_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {BRAND_HEADING_BLUE}; color: white; "
+            f"font-size: 18px; font-weight: bold; border-radius: 6px; border: none; padding: 0 18px; }}"
+            f"QPushButton:hover {{ background-color: {BRAND_HEADING_HOVER}; }}")
+        open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(path)))
+        row.addWidget(open_btn)
+        folder_btn = QPushButton("Show in Finder" if sys.platform == "darwin" else "Show in Folder")
+        folder_btn.setFixedHeight(44)
+        folder_btn.setStyleSheet(_outline_btn_css(18, bold=True, extra="padding: 0 18px; "))
+        folder_btn.clicked.connect(lambda: _reveal_file_in_file_manager(path))
+        row.addWidget(folder_btn)
+        close_btn = QPushButton("Close")
+        close_btn.setFixedHeight(44)
+        close_btn.setStyleSheet(_outline_btn_css(18, bold=True, extra="padding: 0 24px; "))
+        close_btn.clicked.connect(dlg.accept)
+        row.addWidget(close_btn)
+        v.addLayout(row)
+        self._fast_done_dlg = dlg
+        dlg.show()
 
     def _on_fast_failed(self, msg):
-        """The preview did not finish: say why, in plain words."""
+        """TURBO did not finish: say why, in plain words."""
         self._fast_finish_ui()
-        self._error_label.setText(f"Fast Preview did not finish: {msg}")
+        self._error_label.setText(f"TURBO did not finish: {msg}")
 
     def _open_output_from_setup(self):
         """Setup page "Open Cleaned Folder" button. Open the output folder
@@ -9035,6 +9233,13 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             self.worker.cancel()
             self.worker.wait(5000)
+
+        # TURBO worker: end its process so none is left running behind a closed window.
+        ft = getattr(self, "_fast_thread", None)
+        if ft is not None and ft.isRunning():
+            ft.stop()
+            ft.wait(5000)
+        self._fast_drop_tmp()
 
         # In-run share-stackers: stop EVERY one started this session, the current
         # one and any orphaned by a re-run (the orphan is what crashed v2.60).

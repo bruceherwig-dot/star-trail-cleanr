@@ -1,4 +1,4 @@
-"""fast_preview.py -- the "Fast Preview" worker: one quick star trail picture with
+"""fast_preview.py -- the TURBO worker: one quick star trail picture with
 the airplane and satellite lines taken out, in minutes instead of a full clean.
 
 WHAT IT IS (and is not)
@@ -22,7 +22,7 @@ KNOWN LIMITS (say these out loud wherever the button is explained)
   be missed on a 15-second-exposure night is now caught by `bright_regions`.)
 - It can leave one faint diagonal on a few nights.
 - It writes one stack only: no cleaned frames, no video, no frame-by-frame review.
-The full clean (Clean My Stars!) is the finished version.
+DEEP CLEAN (the full AI clean) is the finished version.
 
 HOW THE APP RUNS IT
 -------------------
@@ -30,7 +30,9 @@ Like the other helpers: a separate process (`--cleanr-worker fast_preview.py` in
 frozen app), so it cannot freeze or crash the window. Arguments:
   --manifest FILE   ordered frame list, one path per line (the app's own order)
   --folder DIR      the photo folder (to find a painted foreground mask)
-  --output DIR      the output folder; the picture goes in its "STC Extras" folder
+  --output DIR      the output folder (its "STC Extras" holds the painted mask)
+  --save-as FILE    where to write the picture (the app asks the person); without it the
+                    picture goes in the output folder's "STC Extras"
 Progress is printed as `FASTPREVIEW <done>/<total>` and the end as
 `FASTPREVIEW_DONE <path>`. On failure it prints `FASTPREVIEW_ERROR <message>` and exits 1.
 
@@ -538,6 +540,9 @@ def main(argv=None):
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--folder", default="")
     ap.add_argument("--output", required=True)
+    ap.add_argument("--save-as", default="",
+                    help="exact file to write the picture to (the app asks the person). "
+                         "Without it the picture goes in <output>/STC Extras/")
     args = ap.parse_args(argv)
     c.setNumThreads(1)
     try:
@@ -545,7 +550,7 @@ def main(argv=None):
         from modules.io_safe import robust_imwrite
         from modules.workspace import output_workspace, find_workspace
         frames = read_manifest(args.manifest)
-        ws = output_workspace(args.output, create=True)
+        ws = output_workspace(args.output, create=not args.save_as)
         mask_path = os.path.join(ws, "foreground_mask.png")
         if not os.path.exists(mask_path) and args.folder:
             old = find_workspace(args.folder)
@@ -557,9 +562,16 @@ def main(argv=None):
             print(f"FASTPREVIEW {done}/{total}", flush=True)
 
         stack = fast_stack(frames, mask_path, progress)
-        out = os.path.join(ws, OUT_NAME)
-        if not robust_imwrite(out, to_jpeg_ready(stack), [c.IMWRITE_JPEG_QUALITY, 95]):
+        if args.save_as:
+            out = args.save_as
+            os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+            part = os.path.splitext(out)[0] + ".part.jpg"
+        else:
+            out = os.path.join(ws, OUT_NAME)
+            part = os.path.join(ws, "STC_fast_preview.part.jpg")
+        if not robust_imwrite(part, to_jpeg_ready(stack), [c.IMWRITE_JPEG_QUALITY, 95]):
             raise IOError("could not write the picture")
+        os.replace(part, out)       # the real name only ever holds a complete picture
         print(f"FASTPREVIEW_TIME {time.perf_counter() - start:.1f}", flush=True)
         print(f"FASTPREVIEW_DONE {out}", flush=True)
         return 0

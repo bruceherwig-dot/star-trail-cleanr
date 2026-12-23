@@ -67,8 +67,8 @@ def test_the_two_blue_setup_buttons_keep_a_margin_around_their_words():
         i = SRC.index(f"self.{name} = QPushButton(")
         block = SRC[i:i + 700]
         assert "padding: 0 18px" in block and "font-size: 20px" in block, name
-    assert "btn_row.addWidget(self._setup_open_btn, 3)" in SRC
-    assert "btn_row.addWidget(self._setup_timelapse_btn, 3)" in SRC
+    assert "head_row.addWidget(self._setup_open_btn)" in SRC      # they sit on the "Clean My Stars!" heading line (2026-12-23)
+    assert "head_row.addWidget(self._setup_timelapse_btn)" in SRC
 
 
 def test_leftover_scratch_folders_are_purged_but_nothing_else():
