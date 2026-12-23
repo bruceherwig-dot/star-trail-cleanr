@@ -12316,7 +12316,6 @@ class MaskEditorWindow(QMainWindow):
             f"QPushButton {{ background-color: {BRAND_QUIT_RED}; "
             f"border-radius: 4px; border: none; }}"
             f"QPushButton:hover {{ background-color: {BRAND_QUIT_RED_HOVER}; }}")
-        close_x.setToolTip("Close the mask window")
         close_x.clicked.connect(self.close)
         self._close_x = close_x
         self._painter.add_banner_widget(close_x)

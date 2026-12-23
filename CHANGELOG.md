@@ -2,6 +2,18 @@
 
 ---
 
+## v3.27-beta
+This release fixes TURBO stopping when a finished picture sits in your photo folder, and adds a close button with a save question to the Foreground Mask window.
+
+- **Fixed: a stray picture in your photo folder.** If a folder is almost all one file type (say 963 JPGs) and one file of another type sits in it, such as a finished star trail saved as Trail_Master.tif, that file is now left out of the count and the run. TURBO used to stop with a long error about sizes not matching. An orange line under the Frame Range says "Will skip 1 file that is not the same type as the rest" and names the file. A mixed folder, or a JPG and TIFF of the same shot, is handled as before. The "frames found" count in Step 1 now matches the count in Step 4.
+- **Fixed: the TURBO error message** now says in plain words that some photos are a different size, and it wraps instead of stretching the window wider.
+- **New: the Foreground Mask window has the same red X as the main page.** Closing it by the X, Back or the window's own close button closes at once if nothing changed. If you painted and did not save, it asks Save, Don't Save or Cancel.
+- **Improved: TURBO.** The Save As window starts on your Desktop. "Made in 1m 8s" replaces "Made in 68 seconds", the notes under TURBO and DEEP CLEAN say what each saves ("No frames saved", "Cleans and saves every frame"), and the ready panel says "cleaned frames".
+- **Small: one red.** The quit X and the TURBO Stop button now use the same darker red.
+- **Smoke tests:** 1,161 passing.
+
+---
+
 ## v3.26-beta
 This release adds TURBO, a fast way to get a finished star trail picture, and teaches DEEP CLEAN to catch more of the long satellite and plane lines.
 
