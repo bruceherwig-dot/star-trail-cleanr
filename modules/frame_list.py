@@ -306,8 +306,8 @@ def odd_type_notice(names):
     if more > 0:
         shown += f" and {more} more"
     if len(names) == 1:
-        return f"Skipped 1 file that is not the same type as the rest: {shown}"
-    return f"Skipped {len(names)} files that are not the same type as the rest: {shown}"
+        return f"Will skip 1 file that is not the same type as the rest: {shown}"
+    return f"Will skip {len(names)} files that are not the same type as the rest: {shown}"
 
 
 def dedupe_jpg_tiff(paths):

@@ -55,9 +55,9 @@ def test_the_split_names_what_it_leaves_out_and_keeps_order():
 def test_the_notice_is_plain_and_says_which_files():
     assert odd_type_notice([]) == ""
     one = odd_type_notice(["Trail_Master.tif"])
-    assert one == "Skipped 1 file that is not the same type as the rest: Trail_Master.tif"
+    assert one == "Will skip 1 file that is not the same type as the rest: Trail_Master.tif"
     many = odd_type_notice(["a.tif", "b.tif", "c.tif", "d.tif", "e.tif"])
-    assert many.startswith("Skipped 5 files") and "and 2 more" in many
+    assert many.startswith("Will skip 5 files") and "and 2 more" in many
 
 
 def test_a_real_folder_scan_reports_the_skipped_file():
