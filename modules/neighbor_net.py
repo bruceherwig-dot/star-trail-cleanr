@@ -79,6 +79,9 @@ MID_FRACTION = 240 / 5472.0    # a piece this long counts only if it is also bri
 MID_LEVEL = 30                 # how bright (90th percentile of the difference) a mid length piece must be
 MIN_LINE_PX = 100              # the bars never drop below this, so a tiny photo cannot get a tiny bar
 JOIN_GAP = 20                  # a shorter or fainter shape this close to a piece that passed is part of the same line
+BRIDGE_GAP = 120               # ...or this far from it, when it lies on the same straight line (below)
+BRIDGE_ANGLE = 4.0             # degrees: how far the two directions may differ for a bridged join
+BRIDGE_OFFSET = 10             # pixels: how far the shape may sit from the counted line's path
 THIN_AREA_PER_LENGTH = 34   # a thin shape has fewer than this many pixels per pixel of length
 MAX_AREA = 30000    # anything bigger is a smear or a cloud, not a line
 
@@ -106,6 +109,42 @@ def _as_gray8(img):
         b, g, r = cv2.split(a)                 # same answer as a.max(axis=2), about 20 times faster
         return cv2.max(cv2.max(b, g), r)
     return a.max(axis=2)
+
+
+def _geometry(shape_mask, ox, oy):
+    """Centre, direction and ends of one thin shape: (cx, cy, dx, dy, t0, t1). dx and dy are a unit vector along the shape;
+    t0 and t1 are where its nearest and farthest pixels sit along that direction, measured from the centre. None if it has
+    too few points."""
+    ys, xs = np.nonzero(shape_mask)
+    if len(xs) < 5:
+        return None
+    if len(xs) > 600:
+        keep = np.linspace(0, len(xs) - 1, 600).astype(int)
+        xs, ys = xs[keep], ys[keep]
+    pts = np.column_stack([xs + ox, ys + oy]).astype(np.float32)
+    dx, dy, cx, cy = cv2.fitLine(pts, cv2.DIST_L2, 0, 0.01, 0.01).ravel()
+    t = (pts[:, 0] - cx) * dx + (pts[:, 1] - cy) * dy
+    return float(cx), float(cy), float(dx), float(dy), float(t.min()), float(t.max())
+
+
+def _on_same_line(a, b):
+    """True when two shapes (geometry from _geometry) lie on one straight line with a gap of at most BRIDGE_GAP between
+    their facing ends: same direction within BRIDGE_ANGLE, and each centre within BRIDGE_OFFSET of the other's path.
+    The gap is measured between the ends of the actual pixels along the line, not between boxes."""
+    if a is None or b is None:
+        return False
+    ax, ay, adx, ady, a0, a1 = a
+    bx, by, bdx, bdy, b0, b1 = b
+    if abs(adx * bdx + ady * bdy) < np.cos(np.radians(BRIDGE_ANGLE)):
+        return False
+    gx, gy = bx - ax, by - ay
+    if abs(gx * ady - gy * adx) > BRIDGE_OFFSET or abs(gx * bdy - gy * bdx) > BRIDGE_OFFSET:
+        return False
+    along = gx * adx + gy * ady                      # b's centre along a's direction
+    sign = 1.0 if (adx * bdx + ady * bdy) >= 0 else -1.0
+    lo, hi = (along + b0, along + b1) if sign > 0 else (along - b1, along - b0)
+    gap = max(a0 - hi, lo - a1, 0.0)
+    return gap <= BRIDGE_GAP
 
 
 def find_pieces(frame, prev_frame, next_frame, sky_mask=None):
@@ -143,6 +182,7 @@ def find_pieces(frame, prev_frame, next_frame, sky_mask=None):
         long_bar = max(MIN_LINE_PX, LONG_FRACTION * max(h, w))
         mid_bar = max(MIN_LINE_PX, MID_FRACTION * max(h, w))
         pieces = []
+        geo = {}           # centre and direction of each piece and held shape (for the straight-line join)
         held = []          # thin shapes too short or too faint to count alone: kept in case they continue a piece that counts
         for y in _tile_starts(h, TILE, STRIDE):
             for x in _tile_starts(w, TILE, STRIDE):
@@ -168,6 +208,7 @@ def find_pieces(frame, prev_frame, next_frame, sky_mask=None):
                     m = lab[yy:yy + ch, xx:xx + cw] == i
                     level = float(np.percentile(t[yy:yy + ch, xx:xx + cw][m], 90))
                     piece = (x + xx, y + yy, x + xx + cw, y + yy + ch, extent, level)
+                    geo[piece] = _geometry(m, x + xx, y + yy)
                     if extent >= long_bar or (extent >= mid_bar and level >= MID_LEVEL):
                         pieces.append(piece)
                     else:
@@ -184,7 +225,22 @@ def find_pieces(frame, prev_frame, next_frame, sky_mask=None):
                 near = [q for q in pieces
                         if hp[0] <= q[2] + JOIN_GAP and hp[2] >= q[0] - JOIN_GAP
                         and hp[1] <= q[3] + JOIN_GAP and hp[3] >= q[1] - JOIN_GAP]
+                bridged = None
                 if not near:
+                    # Not touching: it still joins when it lies on the same straight line as a counted piece, up to
+                    # BRIDGE_GAP away (a very faint stretch with a gap in it: Francesco frame 5, 2026-12-23). Only the
+                    # shape's own box is added (never a box spanning the gap, which pulled in unrelated lines in
+                    # Codex's review), and it becomes an anchor itself so a second gap further on can be bridged too.
+                    for q in pieces:
+                        if _on_same_line(geo.get(hp), geo.get(q)):
+                            bridged = q
+                            break
+                    if bridged is None:
+                        continue
+                    held.remove(hp)
+                    pieces.append(hp)
+                    joined += 1
+                    grew = True
                     continue
                 held.remove(hp)
                 grew = True

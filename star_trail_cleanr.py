@@ -5643,15 +5643,19 @@ class MainWindow(QMainWindow):
         # "Clean My Stars!" is now a heading; the two ways to do it are TURBO (one quick star
         # trail picture, no cleaned photos) and DEEP CLEAN (the full AI clean, saves every
         # cleaned photo). TURBO runs fast_preview.py in its own process (see _run_fast_preview).
-        _h_clean = QLabel(f"<span style='font-size:19pt; font-weight:bold; color:{BRAND_HEADING_BLUE};'>Clean My Stars!</span>")
+        _h_clean = QLabel("<span style='font-size:28pt; font-weight:bold; color:black;'>Clean My Stars</span>")
         _h_clean.setTextFormat(Qt.RichText)
         # The heading shares its line with the two results buttons (right side), so they are
         # not under either mode and the page stays short enough to show both mode buttons
         # without scrolling (Bruce, 2026-12-23).
+        # Two columns split 40 / 60 (Bruce, 2026-12-23), like the TURBO / DEEP CLEAN row below: the heading in the left one, and the two
+        # results buttons sharing the right one, so their left edge lines up with DEEP CLEAN's (Bruce, 2026-12-23).
         head_row = QHBoxLayout()
         head_row.setSpacing(16)
-        head_row.addWidget(_h_clean, 0, Qt.AlignBottom)
-        head_row.addStretch(1)
+        _h_clean.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # the heading must not tilt the 50/50 split
+        head_row.addWidget(_h_clean, 2, Qt.AlignVCenter)
+        results_row = QHBoxLayout()
+        results_row.setSpacing(16)
 
         def _mode_column(button, note_text):
             col = QVBoxLayout()
@@ -5667,7 +5671,7 @@ class MainWindow(QMainWindow):
         mode_row = QHBoxLayout()
         mode_row.setSpacing(16)
 
-        self._fast_btn = QPushButton("TURBO")
+        self._fast_btn = QPushButton("TURBO!")
         self._fast_btn.setFixedHeight(50)
         self._fast_btn_css = (
             f"QPushButton {{ background-color: {BRAND_HEADING_BLUE}; color: white; font-size: 26px; "
@@ -5678,7 +5682,7 @@ class MainWindow(QMainWindow):
         self._fast_btn.setStyleSheet(self._fast_btn_css)
         self._fast_btn.clicked.connect(self._run_fast_preview)
         mode_row.addLayout(_mode_column(
-            self._fast_btn, "One star trail picture, in minutes. Saves no cleaned photos."), 1)
+            self._fast_btn, "One star trail picture, in minutes. Saves no cleaned photos."), 2)
 
         self._run_btn = QPushButton("DEEP CLEAN")
         self._run_btn.setFixedHeight(50)
@@ -5690,7 +5694,7 @@ class MainWindow(QMainWindow):
         )
         self._run_btn.clicked.connect(self._run)
         mode_row.addLayout(_mode_column(
-            self._run_btn, "Cleans and saves every photo. More thorough; takes longer."), 1)
+            self._run_btn, "Cleans and saves every photo. More thorough; takes longer."), 3)
         self._setup_open_btn = QPushButton("Open Cleaned Folder")
         self._setup_open_btn.setFixedHeight(48)
         self._setup_open_btn.setStyleSheet(
@@ -5701,7 +5705,7 @@ class MainWindow(QMainWindow):
         )
         self._setup_open_btn.setEnabled(False)
         self._setup_open_btn.clicked.connect(self._open_output_from_setup)
-        head_row.addWidget(self._setup_open_btn)
+        results_row.addWidget(self._setup_open_btn, 1)
 
         self._setup_timelapse_btn = QPushButton("Star Trail && Timelapse")
         self._setup_timelapse_btn.setFixedHeight(48)
@@ -5713,7 +5717,12 @@ class MainWindow(QMainWindow):
         )
         self._setup_timelapse_btn.setEnabled(False)
         self._setup_timelapse_btn.clicked.connect(self._open_timelapse_from_setup)
-        head_row.addWidget(self._setup_timelapse_btn)
+        results_row.addWidget(self._setup_timelapse_btn, 1)
+        # Ignored width: the two buttons share their half equally instead of their text widths forcing the half wider
+        # than DEEP CLEAN's (Bruce, 2026-12-23, twice).
+        for _b in (self._setup_open_btn, self._setup_timelapse_btn):
+            _b.setSizePolicy(QSizePolicy.Ignored, _b.sizePolicy().verticalPolicy())
+        head_row.addLayout(results_row, 3)
         layout.addLayout(head_row)
         layout.addLayout(mode_row)
         layout.addSpacing(14)        # breathing room under the notes at the bottom of the page
@@ -8949,7 +8958,7 @@ class MainWindow(QMainWindow):
 
     def _fast_finish_ui(self):
         """Put the setup page back after TURBO ends (finished, stopped or failed)."""
-        self._fast_btn.setText("TURBO")
+        self._fast_btn.setText("TURBO!")
         self._fast_btn.setStyleSheet(self._fast_btn_css)
         self._fast_btn.setEnabled(True)
         self._run_btn.setEnabled(True)

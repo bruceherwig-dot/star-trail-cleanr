@@ -298,3 +298,73 @@ def test_a_strong_line_cut_by_two_squares_gives_no_new_pieces_from_the_join_rule
     _draw_line(c, 1000, 400, 1450, 420, level=180)     # two overlapping squares both see this strong line
     boxes = {tuple(round(v) for v in q[:4]) for q in find_pieces(c, p, n) if _hits([q], 1000, 400, 1450, 420)}
     assert len(boxes) <= 2, f"the join rule must not invent extra pieces for a line that already counted ({boxes})"
+
+
+# ---- 2026-12-23: bridging a gap along the same straight line (Francesco frame 5's faint tail) ----
+
+def _bridge_frames(tail):
+    """A bright line plus a faint 150 px tail past a 90 px gap, `tail` = (x0, y0, x1, y1)."""
+    p, c, n = _wide_frames()
+    _draw_line(c, 1500, 400, 1950, 420, level=180)
+    _draw_line(c, *tail, level=45)
+    return p, c, n
+
+
+def test_a_faint_tail_on_the_same_line_past_a_gap_is_bridged_and_the_gap_is_masked():
+    from modules.neighbor_net import find_pieces, piece_mask
+    p, c, n = _bridge_frames((2040, 424, 2190, 431))            # same slope, 90 px past the end
+    pieces = find_pieces(c, p, n)
+    tail = [q for q in pieces if _hits([q], 2060, 424, 2190, 431)]
+    assert tail, "a faint tail on the same straight line, 90 px away, is part of the line"
+    r0, c0, m = piece_mask(c, p, n, tail[0])
+    assert m[430 - r0, 2100 - c0] > 0 or m[428 - r0, 2100 - c0] > 0, "the tail itself is masked"
+
+
+def test_a_faint_tail_at_another_angle_or_off_to_the_side_is_not_bridged():
+    from modules.neighbor_net import find_pieces
+    p, c, n = _bridge_frames((2040, 424, 2190, 480))            # 20 degrees off the line's direction
+    assert not _hits(find_pieces(c, p, n), 2060, 440, 2190, 480), "another direction is not the same line"
+    p, c, n = _bridge_frames((2040, 464, 2190, 471))            # parallel but 40 px to the side
+    assert not _hits(find_pieces(c, p, n), 2060, 464, 2190, 471), "a line beside it is not the same line"
+
+
+def test_a_tail_beyond_the_bridge_limit_is_not_joined():
+    from modules.neighbor_net import find_pieces
+    p, c, n = _bridge_frames((2300, 447, 2450, 453))            # 350 px past the end: far beyond BRIDGE_GAP
+    assert not _hits(find_pieces(c, p, n), 2300, 447, 2450, 453)
+
+
+# ---- 2026-12-23: fixes from Codex's review of the bridge (runs/second_look_check/codex_bridge_review.md) ----
+
+def test_an_unrelated_line_near_a_bridged_gap_is_not_pulled_in():
+    from modules.neighbor_net import find_pieces
+    p, c, n = _wide_frames()
+    _draw_line(c, 600, 400, 850, 400, level=180)
+    _draw_line(c, 930, 400, 1040, 400, level=45)       # a faint tail 80 px past the end: bridged
+    _draw_line(c, 900, 420, 900, 540, level=45)        # an unrelated vertical line beside the gap
+    pieces = find_pieces(c, p, n)
+    assert _hits(pieces, 930, 398, 1040, 402), "the aligned tail is bridged"
+    assert not _hits(pieces, 895, 425, 905, 540), "a line at another angle is not part of it, whatever box it sits in"
+
+
+def test_a_line_with_two_gaps_in_a_row_is_bridged_across_both():
+    from modules.neighbor_net import find_pieces
+    p, c, n = _wide_frames()
+    _draw_line(c, 600, 400, 850, 400, level=180)
+    _draw_line(c, 930, 400, 1040, 400, level=45)
+    _draw_line(c, 1120, 400, 1230, 400, level=45)
+    pieces = find_pieces(c, p, n)
+    assert _hits(pieces, 930, 398, 1040, 402), "first tail"
+    assert _hits(pieces, 1120, 398, 1230, 402), "second tail, bridged from the first"
+
+
+def test_the_gap_is_measured_between_the_facing_ends():
+    from modules.neighbor_net import find_pieces
+    p, c, n = _wide_frames()
+    _draw_line(c, 600, 400, 1050, 400, level=180)
+    _draw_line(c, 1150, 400, 1300, 400, level=45)      # 100 px gap: inside the limit
+    assert _hits(find_pieces(c, p, n), 1160, 398, 1300, 402), "100 px between the ends is bridged"
+    p, c, n = _wide_frames()
+    _draw_line(c, 600, 400, 1050, 400, level=180)
+    _draw_line(c, 1190, 400, 1340, 400, level=45)      # 140 px gap: past the limit
+    assert not _hits(find_pieces(c, p, n), 1200, 398, 1340, 402), "140 px between the ends is not bridged"
