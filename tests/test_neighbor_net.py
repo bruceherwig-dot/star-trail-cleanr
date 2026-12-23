@@ -368,3 +368,75 @@ def test_the_gap_is_measured_between_the_facing_ends():
     _draw_line(c, 600, 400, 1050, 400, level=180)
     _draw_line(c, 1190, 400, 1340, 400, level=45)      # 140 px gap: past the limit
     assert not _hits(find_pieces(c, p, n), 1200, 398, 1340, 402), "140 px between the ends is not bridged"
+
+
+# ---- 2026-12-23: closing narrow gaps between a line the second look added and the marking beside it ----
+
+def _gap_frames(gap, width=40):
+    """Two collinear horizontal bars (marked pixels) `gap` px apart, in a 200 x 400 frame."""
+    added = np.zeros((200, 400), np.uint8)
+    added[90:90 + width // 2, 20:150] = 255
+    added[90:90 + width // 2, 150 + gap:300] = 255
+    return added
+
+
+def test_a_narrow_gap_between_two_pieces_of_one_line_is_closed():
+    from modules.neighbor_net import gap_fill_patches
+    added = _gap_frames(11, width=24)
+    patches = gap_fill_patches(added, added)
+    assert patches, "an 11 px gap in the line is closed"
+    filled = np.zeros(added.shape, np.uint8)
+    for r, c, p in patches:
+        filled[r:r + p.shape[0], c:c + p.shape[1]] |= p
+    assert filled[95, 155] > 0, "the middle of the gap is filled"
+    assert not (filled[added > 0] > 0).any(), "only new pixels are returned, never ones already marked"
+    assert (filled > 0).sum() < 11 * 12 * 3, "the patch is about the size of the gap, not a blob"
+
+
+def test_a_wide_gap_is_left_alone():
+    from modules.neighbor_net import gap_fill_patches
+    added = _gap_frames(30, width=24)
+    assert gap_fill_patches(added, added) == [], "30 px of dark sky between two lines is not painted"
+
+
+def test_marking_far_from_the_second_looks_lines_is_never_touched():
+    from modules.neighbor_net import gap_fill_patches
+    added = _gap_frames(40, width=24)
+    covered = added.copy()
+    covered[10:20, 20:60] = 255                          # an AI outline with a notch, far from the added lines
+    covered[10:20, 70:110] = 255
+    covered[14:16, 60:70] = 0
+    assert gap_fill_patches(added, covered) == [], "the AI's own outlines are not repaired by the second look"
+
+
+def test_a_gap_between_an_added_line_and_the_ai_outline_beside_it_is_closed():
+    from modules.neighbor_net import gap_fill_patches
+    added = np.zeros((200, 400), np.uint8)
+    added[90:106, 20:150] = 255
+    covered = added.copy()
+    covered[90:106, 162:300] = 255                       # the AI marked the rest of the line, 12 px further on
+    patches = gap_fill_patches(added, covered)
+    assert patches, "the seam between the new piece and the AI's outline is closed"
+    r, c, p = patches[0]
+    assert c <= 152 and c + p.shape[1] >= 160, "the patch spans the 12 px seam"
+
+
+def test_a_speck_of_a_few_pixels_is_not_recorded():
+    from modules.neighbor_net import gap_fill_patches
+    added = np.zeros((100, 100), np.uint8)
+    added[40:48, 10:40] = 255
+    added[40:48, 40:70] = 255
+    added[43, 40] = 0                                    # a one-pixel notch: nothing to close
+    assert gap_fill_patches(added, added) == []
+
+
+def test_the_second_look_closes_gaps_after_each_frames_pieces_and_logs_them():
+    from modules.run_logger import LOG_LEGEND
+    eng = (REPO / "astro_clean_v5.py").read_text(encoding="utf-8")
+    start = eng.index("Step 1f - Second look")
+    block = eng[start:eng.index("_tacc(\"second_look_s\"", start)]
+    assert "neighbor_net.gap_fill_patches(_added_here, masks_all[i])" in block, "gaps are closed once per frame"
+    assert block.index("gap_fill_patches") > block.index("for _pc in _pieces"), "after the frame's lines are added"
+    assert "masks_all[i] = _new_mask" in block and "segs_all[i].append(_new_box)" in block and "corners_all[i].append(corners)" in block
+    assert '"gap_fill": True' in block, "a patch is marked as a gap fill in the run log"
+    assert "gap_fill" in LOG_LEGEND["record_types"]["second_look_added"], "the legend explains the field"

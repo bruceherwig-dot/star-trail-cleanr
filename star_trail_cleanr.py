@@ -418,6 +418,8 @@ BRAND_TAB_ACTIVE_FG   = "white"
 BRAND_TAB_HOVER_BG    = "#1d3a66"
 BRAND_HEADING_BLUE    = "#1a6fc4"   # FAQ/About <h2>, detail label, stats border
 BRAND_HEADING_HOVER   = "#1580e0"
+TURBO_ORANGE         = "#D95F00"   # the TURBO! button on the Main page (Bruce chose orange, 2026-12-23)
+TURBO_ORANGE_HOVER   = "#B84F00"
 BRAND_RUN_GREEN       = "#2a7a2a"
 BRAND_RUN_GREEN_HOVER = "#339933"
 BRAND_QUIT_RED        = "#d93025"
@@ -5674,9 +5676,9 @@ class MainWindow(QMainWindow):
         self._fast_btn = QPushButton("TURBO!")
         self._fast_btn.setFixedHeight(50)
         self._fast_btn_css = (
-            f"QPushButton {{ background-color: {BRAND_HEADING_BLUE}; color: white; font-size: 26px; "
+            f"QPushButton {{ background-color: {TURBO_ORANGE}; color: white; font-size: 26px; "
             f"font-weight: bold; border-radius: 6px; border: none; }}"
-            f"QPushButton:hover {{ background-color: {BRAND_HEADING_HOVER}; }}"
+            f"QPushButton:hover {{ background-color: {TURBO_ORANGE_HOVER}; }}"
             f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; }}"
         )
         self._fast_btn.setStyleSheet(self._fast_btn_css)

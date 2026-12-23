@@ -40,7 +40,7 @@ LOG_LEGEND = {
             "that the AI had NOT marked. Fields: frame, frame_idx, bbox [x0, y0, x1, y1] (full-frame "
             "pixels: WHERE), length_px (diagonal of the box), level (how bright it stands above both "
             "neighbouring frames), mask_pixels (size of the mask added), corners (the four corner points of the polygon it made, "
-            "the same kind the AI's polygons use, so the two can be overlapped and subtracted). No record means the second "
+            "the same kind the AI's polygons use, so the two can be overlapped and subtracted). A record with gap_fill true is a small patch that closed a narrow gap between a line it added and the marking beside it (level is 0 there). No record means the second "
             "look found nothing new on that frame; the per-batch counts are in the step timer "
             "'neighbor.find'.",
     },

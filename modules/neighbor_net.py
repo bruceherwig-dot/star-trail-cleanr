@@ -82,6 +82,8 @@ JOIN_GAP = 20                  # a shorter or fainter shape this close to a piec
 BRIDGE_GAP = 120               # ...or this far from it, when it lies on the same straight line (below)
 BRIDGE_ANGLE = 4.0             # degrees: how far the two directions may differ for a bridged join
 BRIDGE_OFFSET = 10             # pixels: how far the shape may sit from the counted line's path
+GAP_FILL_MIN_PX = 20            # ...but only a patch of at least this many pixels
+GAP_FILL_PX = 15               # a gap this narrow (or narrower) between a line the second look added and the marking beside it is closed
 THIN_AREA_PER_LENGTH = 34   # a thin shape has fewer than this many pixels per pixel of length
 MAX_AREA = 30000    # anything bigger is a smear or a cloud, not a line
 
@@ -342,3 +344,38 @@ def uncovered_parts(piece, covered, min_len=None, margin=15):
         parts.append((((np.asarray(piece) > 0) & grow).astype(np.uint8)) * 255)
     return parts
 
+
+def gap_fill_patches(added, covered, size=GAP_FILL_PX):
+    """Small patches that close the narrow gaps between the lines the second look added to one frame and the
+    marking already beside them (2026-12-23: Francesco frame 19 left 11 px of a satellite streak unmarked
+    between two pieces of the same line; each piece's mask only reaches a few pixels past its own box and the
+    line dips under the brightness cut in between).
+
+    added: full-frame array, nonzero where the second look added marking on this frame.
+    covered: full-frame array, nonzero wherever the frame is marked now (the AI's outlines and `added`).
+    The marked area is closed with a square window `size` px wide, which fills any gap narrower than that, and
+    only the new pixels within `size` px of `added` are kept, so nothing the AI marked is changed and nothing
+    far from the second look's lines is painted. Returns a list of (row0, col0, patch) with patch a small
+    uint8 array (255 on the pixels to add), one per separate patch; the list is empty when nothing needs closing.
+    """
+    add = (np.asarray(added) > 0)
+    if not add.any():
+        return []
+    ys, xs = np.nonzero(add)
+    h, w = add.shape
+    r0, r1 = max(int(ys.min()) - size, 0), min(int(ys.max()) + size + 1, h)
+    c0, c1 = max(int(xs.min()) - size, 0), min(int(xs.max()) + size + 1, w)
+    marked = ((np.asarray(covered)[r0:r1, c0:c1] > 0) | add[r0:r1, c0:c1]).astype(np.uint8)
+    closed = cv2.morphologyEx(marked, cv2.MORPH_CLOSE, np.ones((size, size), np.uint8))   # a SQUARE window: a round one only fills the middle of a slot
+    near = cv2.dilate(add[r0:r1, c0:c1].astype(np.uint8), np.ones((2 * size + 1, 2 * size + 1), np.uint8)) > 0   # within `size` px of a line the second look added
+    extra = ((closed > 0) & (marked == 0) & near).astype(np.uint8)
+    if not extra.any():
+        return []
+    n, lab, st, _ = cv2.connectedComponentsWithStats(extra)
+    patches = []
+    for i in range(1, n):
+        if st[i, cv2.CC_STAT_AREA] < GAP_FILL_MIN_PX:
+            continue                                   # a speck of a few pixels is not worth a mask or a log record
+        x, y, bw, bh = st[i, cv2.CC_STAT_LEFT], st[i, cv2.CC_STAT_TOP], st[i, cv2.CC_STAT_WIDTH], st[i, cv2.CC_STAT_HEIGHT]
+        patches.append((r0 + int(y), c0 + int(x), ((lab[y:y + bh, x:x + bw] == i).astype(np.uint8)) * 255))
+    return patches

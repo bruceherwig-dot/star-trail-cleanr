@@ -2531,6 +2531,7 @@ def main():
                 n_second_failed += 1
                 print(f"  WARN: second look skipped frame {frame_files_all[i].name} ({e})", flush=True)
                 continue
+            _added_here = None                                       # everything the second look added on this frame
             for _pc in _pieces:
                 _bx0, _by0, _bx1, _by1 = _pc[:4]
                 try:
@@ -2561,6 +2562,7 @@ def main():
                         masks_all[i] = _new_mask                            # ... then add them together
                         segs_all[i].append(_new_box)
                         corners_all[i].append(corners)
+                        _added_here = seg if _added_here is None else np.maximum(_added_here, seg)
                         n_second += 1
                         step_timer.count("neighbor.find", "pieces_added")
                         print(f"  Second look: frame {frame_files_all[i].name}: added a line "
@@ -2583,6 +2585,47 @@ def main():
                     n_second_failed += 1
                     step_timer.count("neighbor.find", "pieces_failed")
                     print(f"  WARN: second look skipped one line on frame {frame_files_all[i].name} ({e})", flush=True)
+            if _added_here is not None:
+                # Close narrow gaps between the lines added on this frame and the marking beside them (a faint stretch
+                # of one satellite can dip under the brightness cut between two pieces; Francesco frame 19, 2026-12-23).
+                try:
+                    for _gr0, _gc0, _patch in neighbor_net.gap_fill_patches(_added_here, masks_all[i]):
+                        seg = np.zeros((h, w), dtype=np.uint8)
+                        seg[_gr0:_gr0 + _patch.shape[0], _gc0:_gc0 + _patch.shape[1]] = _patch
+                        if sky_mask is not None:
+                            seg = apply_sky_mask(seg, sky_mask)
+                        if not (seg > 0).any():
+                            continue
+                        _cnt, _ = cv2.findContours(seg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                        _pts = np.concatenate(_cnt).reshape(-1, 2)
+                        corners = [[int(x), int(y)] for x, y in cv2.boxPoints(cv2.minAreaRect(_pts))]
+                        _new_mask = np.maximum(masks_all[i], seg)
+                        _new_box = BoxMask.from_full(seg)
+                        masks_all[i] = _new_mask
+                        segs_all[i].append(_new_box)
+                        corners_all[i].append(corners)
+                        step_timer.count("neighbor.find", "gaps_closed")
+                        _gx, _gy = _pts[:, 0], _pts[:, 1]
+                        print(f"  Second look: frame {frame_files_all[i].name}: closed a gap in a line at "
+                              f"x {int(_gx.min())}-{int(_gx.max())}, y {int(_gy.min())}-{int(_gy.max())}", flush=True)
+                        try:
+                            if logger is not None:
+                                logger.log({
+                                    "type": "second_look_added",
+                                    "gap_fill": True,
+                                    "frame": frame_files_all[i].stem,
+                                    "frame_idx": i,
+                                    "bbox": [int(_gx.min()), int(_gy.min()), int(_gx.max()), int(_gy.max())],
+                                    "length_px": int(np.hypot(_gx.max() - _gx.min(), _gy.max() - _gy.min())),
+                                    "level": 0,
+                                    "mask_pixels": int((seg > 0).sum()),
+                                    "corners": corners,
+                                })
+                        except Exception as e:
+                            print(f"  WARN: could not write the second look log record ({e})", flush=True)
+                except Exception as e:
+                    n_second_failed += 1
+                    print(f"  WARN: second look could not close gaps on frame {frame_files_all[i].name} ({e})", flush=True)
         if n_second_failed:
             print(f"  WARN: second look skipped {n_second_failed} frame(s) or line(s) because of errors; "
                   f"everything it did add is complete", flush=True)
