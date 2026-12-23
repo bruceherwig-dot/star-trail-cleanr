@@ -5692,7 +5692,7 @@ class MainWindow(QMainWindow):
         self._fast_btn.setStyleSheet(self._fast_btn_css)
         self._fast_btn.clicked.connect(self._run_fast_preview)
         mode_row.addLayout(_mode_column(
-            self._fast_btn, "One cleaned picture, in minutes. No frames saved."), 2)
+            self._fast_btn, "Quick cleaned star trail picture. Doesn't save frames."), 2)
 
         self._run_btn = QPushButton("DEEP CLEAN")
         self._run_btn.setFixedHeight(50)
