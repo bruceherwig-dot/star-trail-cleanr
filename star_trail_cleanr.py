@@ -8891,7 +8891,9 @@ class MainWindow(QMainWindow):
         parent = os.path.dirname(os.path.abspath(bare)) or folder
         start = SETTINGS.value("turbo_save_dir", "") or ""
         if not start or not os.path.isdir(str(start)):
-            start = parent
+            start = os.path.expanduser("~/Desktop")      # nothing remembered yet: the Desktop
+            if not os.path.isdir(start):
+                start = parent
         name = (os.path.basename(bare) or "night") + "_TURBO.jpg"
         while True:
             path = self._ask_turbo_save_path(str(start), name)
@@ -12301,8 +12303,23 @@ class MaskEditorWindow(QMainWindow):
 
         # Connect signals
         self._painter.mask_done.connect(self._on_done)
-        self._painter.mask_skipped.connect(self.close)
+        self._painter.mask_skipped.connect(self._on_skipped)
         self._painter.go_back.connect(self.close)
+
+        # The same red close X as the main page, at the right end of the green banner. Back, this
+        # X and the window's own close button all go through closeEvent, which asks about
+        # unsaved painting.
+        close_x = _XCloseButton()
+        close_x.setFixedSize(32, 32)
+        close_x.setCursor(Qt.PointingHandCursor)
+        close_x.setStyleSheet(
+            f"QPushButton {{ background-color: {BRAND_QUIT_RED}; "
+            f"border-radius: 4px; border: none; }}"
+            f"QPushButton:hover {{ background-color: {BRAND_QUIT_RED_HOVER}; }}")
+        close_x.setToolTip("Close the mask window")
+        close_x.clicked.connect(self.close)
+        self._close_x = close_x
+        self._painter.add_banner_widget(close_x)
 
         # Size to 90% of screen
         screen = QApplication.primaryScreen()
@@ -12332,7 +12349,52 @@ class MaskEditorWindow(QMainWindow):
         """Painter finished. Re-emit the painted mask array via mask_saved
         (MainWindow writes it to disk) and close this window."""
         self.mask_saved.emit(mask_np)
+        self._painter.mark_saved()          # saved: closing must not ask again
         self.close()
+
+    def _on_skipped(self):
+        """The person chose to process the whole frame (no mask): nothing to save."""
+        self._painter.mark_saved()
+        self.close()
+
+    def _ask_save_before_closing(self):
+        """Ask what to do with painting that was not saved. Returns "save", "discard" or
+        "cancel". (A method of its own so tests can answer it.)"""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Save your mask changes?")
+        box.setText("You painted on the mask and have not saved it.")
+        box.setInformativeText("Save the mask before closing?")
+        save = box.addButton("Save", QMessageBox.AcceptRole)
+        discard = box.addButton("Don't Save", QMessageBox.DestructiveRole)
+        box.addButton("Cancel", QMessageBox.RejectRole)
+        box.setDefaultButton(save)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is save:
+            return "save"
+        if clicked is discard:
+            return "discard"
+        return "cancel"
+
+    def closeEvent(self, event):
+        """Close at once when nothing changed. If the mask was painted and not saved, ask:
+        Save (saves it the way Save Mask does, then closes), Don't Save, or Cancel."""
+        if not self._painter.has_unsaved_changes():
+            event.accept()
+            return
+        answer = self._ask_save_before_closing()
+        if answer == "discard":
+            event.accept()
+        elif answer == "save":
+            # Same as clicking Save Mask: it closes this window itself once the mask is saved
+            # (and asks its own question if the whole mask was cleared).
+            # Run after this close event has finished: a close asked for while another is still
+            # being handled is ignored by Qt.
+            event.ignore()
+            QTimer.singleShot(0, self._painter._on_done)
+        else:
+            event.ignore()
 
 
 # ── Single instance ───────────────────────────────────────────────────────────

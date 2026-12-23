@@ -253,7 +253,22 @@ def _window_for_done_tests():
     return S, app, w, tmp
 
 
-def test_save_as_opens_only_after_the_picture_exists_and_moves_it():
+class _keep_turbo_save_dir:
+    """These tests save into temporary folders; without this the app would REMEMBER one of them
+    as Bruce's TURBO save folder and open its Save As window there (2026-12-23)."""
+    def __enter__(self):
+        import star_trail_cleanr as S
+        self.S, self.old = S, S.SETTINGS.value("turbo_save_dir")
+        return self
+
+    def __exit__(self, *exc):
+        if self.old is None:
+            self.S.SETTINGS.remove("turbo_save_dir")
+        else:
+            self.S.SETTINGS.setValue("turbo_save_dir", self.old)
+
+
+def _save_as_moves_body():
     import qt_offscreen
     S, app, w, tmp = _window_for_done_tests()
     try:
@@ -266,7 +281,7 @@ def test_save_as_opens_only_after_the_picture_exists_and_moves_it():
         qt_offscreen.join_qt_threads(w, app)
 
 
-def test_cancelling_save_as_asks_before_discarding():
+def _cancelling_body():
     import qt_offscreen
     S, app, w, tmp = _window_for_done_tests()
     try:
@@ -291,3 +306,19 @@ def test_cancelling_save_as_asks_before_discarding():
             qt_offscreen.join_qt_threads(w2, app2)
     finally:
         qt_offscreen.join_qt_threads(w, app)
+
+
+def test_save_as_opens_only_after_the_picture_exists_and_moves_it():
+    with _keep_turbo_save_dir():
+        _save_as_moves_body()
+
+
+def test_cancelling_save_as_asks_before_discarding():
+    with _keep_turbo_save_dir():
+        _cancelling_body()
+
+
+def test_save_as_starts_on_the_desktop_unless_a_folder_is_remembered():
+    src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
+    block = src[src.index("def _choose_turbo_save_path"):src.index("def _run_fast_preview")]
+    assert 'os.path.expanduser("~/Desktop")' in block.split("while True")[0], "the Desktop is the first choice"

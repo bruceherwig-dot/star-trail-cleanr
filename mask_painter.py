@@ -145,6 +145,10 @@ class MaskGraphicsView(QGraphicsView):
         self._img_w = 0
         self._img_h = 0
 
+        # The mask as it was when loaded or last saved, so closing can tell whether anything
+        # was painted since (undoing back to the same picture counts as no change).
+        self._saved_mask = None
+
         # Undo
         self._undo_stack = []
         self._redo_stack = []
@@ -270,6 +274,7 @@ class MaskGraphicsView(QGraphicsView):
 
         # Initialize blank mask (all 0 = nothing masked yet)
         self._mask_np = np.zeros((self._img_h, self._img_w), dtype=np.uint8)
+        self._saved_mask = self._mask_np.copy()
         self._refresh_overlay()
         pad = 500
         self.setSceneRect(self._photo_item.boundingRect().adjusted(-pad, -pad, pad, pad))
@@ -289,6 +294,9 @@ class MaskGraphicsView(QGraphicsView):
                 import cv2
                 self._mask_np = cv2.resize(self._mask_np, (new_w, new_h),
                                            interpolation=cv2.INTER_NEAREST)
+                if self._saved_mask is not None:
+                    self._saved_mask = cv2.resize(self._saved_mask, (new_w, new_h),
+                                                  interpolation=cv2.INTER_NEAREST)
             self._img_h, self._img_w = new_h, new_w
             self._update_photo_display()
             self._refresh_overlay()
@@ -311,7 +319,18 @@ class MaskGraphicsView(QGraphicsView):
             mask_np = cv2.resize(mask_np, (self._img_w, self._img_h),
                                  interpolation=cv2.INTER_NEAREST)
         self._mask_np = mask_np.copy()
+        self._saved_mask = self._mask_np.copy()
         self._refresh_overlay()
+
+    def mark_saved(self):
+        """The mask as it is now counts as saved: closing will not ask about it."""
+        self._saved_mask = None if self._mask_np is None else self._mask_np.copy()
+
+    def has_unsaved_changes(self) -> bool:
+        """True when the mask differs from what was loaded or last saved."""
+        if self._mask_np is None or self._saved_mask is None:
+            return False
+        return not np.array_equal(self._mask_np, self._saved_mask)
 
     def get_mask(self) -> np.ndarray:
         """Hand back a copy of the finished mask (uint8: 255 = foreground/skip,
@@ -781,6 +800,7 @@ class MaskPainterWidget(QWidget):
         self._banner.setFixedHeight(100)
         self._banner.setStyleSheet("background-color: #2a3a2a;")
         banner_layout = QHBoxLayout(self._banner)
+        self._banner_layout = banner_layout
         banner_layout.setContentsMargins(16, 8, 16, 8)
 
         banner_text = QLabel(
@@ -1100,6 +1120,18 @@ class MaskPainterWidget(QWidget):
         self._frame_pos_lbl.setToolTip(Path(self._frame_paths[self._frame_idx]).name)
         self._prev_frame_btn.setEnabled(self._frame_idx > 0)
         self._next_frame_btn.setEnabled(self._frame_idx < n - 1)
+
+    def add_banner_widget(self, widget):
+        """Put a widget at the far right of the green banner (the window's red close X)."""
+        self._banner_layout.addWidget(widget, 0, Qt.AlignTop)
+
+    def has_unsaved_changes(self) -> bool:
+        """True when the mask was painted, erased or cleared since it was loaded or saved."""
+        return self._view.has_unsaved_changes()
+
+    def mark_saved(self):
+        """Treat the mask as saved, so closing the window does not ask."""
+        self._view.mark_saved()
 
     def load_existing_mask(self, mask_path: str):
         """Load a saved mask PNG from disk so the user can continue editing it.
