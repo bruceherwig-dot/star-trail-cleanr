@@ -203,7 +203,44 @@ def _format_rank(ext, prefer_raw):
         return 1
 
 
-def dedupe_frames(paths, prefer_raw=True):
+# One file type this dominant means the odd one out is not a frame (a finished star trail
+# picture, a stack, a stray export). The cutoff is a rule of thumb for "the vast majority" (0.99): one stray TIFF among 99
+# JPGs is dropped, while a small folder is never touched (3 JPGs and 1 TIFF is 75%).
+ODD_TYPE_SHARE = 0.99
+
+
+def _type_group(path):
+    """JPG and JPEG are one type, TIF and TIFF are one type, every RAW is one type;
+    anything else (PNG, HEIC...) is its own type."""
+    ext = _stem_and_ext(path)[1]
+    if ext in _JPG_EXTS:
+        return "jpg"
+    if ext in _TIF_EXTS:
+        return "tif"
+    if ext in RAW_EXTS:
+        return "raw"
+    return ext
+
+
+def odd_type_split(paths, share=ODD_TYPE_SHARE):
+    """(kept, odd): when one file type makes up `share` or more of `paths`, the files
+    of any other type are `odd` and are left out. Otherwise nothing is odd. Order is
+    kept. Counts one file per frame, so call it on a de-duplicated list."""
+    paths = list(paths)
+    counts = {}
+    for p in paths:
+        g = _type_group(p)
+        counts[g] = counts.get(g, 0) + 1
+    if len(counts) < 2:
+        return paths, []
+    main, n_main = max(counts.items(), key=lambda kv: kv[1])
+    if n_main < share * len(paths):
+        return paths, []
+    return ([p for p in paths if _type_group(p) == main],
+            [p for p in paths if _type_group(p) != main])
+
+
+def dedupe_frames(paths, prefer_raw=True, drop_odd_type=True):
     """Keep one file per frame stem, honoring the RAW-vs-JPG/TIFF preference.
 
     Groups inputs by file stem (name without extension). When a stem has more
@@ -230,7 +267,47 @@ def dedupe_frames(paths, prefer_raw=True):
                 chosen[stem] = fp
         else:
             chosen[stem] = fp
-    return sorted(chosen.values(), key=natural_key)
+    out = sorted(chosen.values(), key=natural_key)
+    if drop_odd_type:
+        # In ONE place, so the count, TURBO, DEEP CLEAN and the timelapse (the GUI and the
+        # worker both come through here) always agree on which files are frames.
+        out, odd = odd_type_split(out)
+        if odd and out:
+            # A frame whose twin in the main type exists keeps that twin (a TIFF of IMG_0007
+            # that outranked its JPG must not take frame 7 out of the run with it).
+            main = _type_group(out[0])
+            twins = {}
+            for fp in sorted(paths, key=natural_key):
+                if _type_group(fp) == main:
+                    twins.setdefault(_stem_and_ext(fp)[0], fp)
+            out = sorted(out + [twins[_stem_and_ext(o)[0]] for o in odd
+                                if _stem_and_ext(o)[0] in twins], key=natural_key)
+    return out
+
+
+def skipped_odd_type(folder, prefer_raw=True):
+    """Base names of the files in `folder` that are left out because they are not the
+    folder's main file type (see odd_type_split). For the Step 4 line, so a skip is
+    always visible."""
+    import glob
+    frames = sorted(set(
+        f for e in glob_patterns() for f in glob.glob(os.path.join(folder, e))
+    ), key=natural_key)
+    frames = dedupe_frames(frames, prefer_raw=prefer_raw, drop_odd_type=False)
+    return [os.path.basename(str(p)) for p in odd_type_split(frames)[1]]
+
+
+def odd_type_notice(names):
+    """One plain line about the files left out, or ''."""
+    if not names:
+        return ""
+    shown = ", ".join(names[:ODD_MAX_NAMED])
+    more = len(names) - ODD_MAX_NAMED
+    if more > 0:
+        shown += f" and {more} more"
+    if len(names) == 1:
+        return f"Skipped 1 file that is not the same type as the rest: {shown}"
+    return f"Skipped {len(names)} files that are not the same type as the rest: {shown}"
 
 
 def dedupe_jpg_tiff(paths):

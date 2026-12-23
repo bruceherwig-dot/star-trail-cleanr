@@ -422,8 +422,8 @@ TURBO_ORANGE         = "#D95F00"   # the TURBO! button on the Main page (Bruce c
 TURBO_ORANGE_HOVER   = "#B84F00"
 BRAND_RUN_GREEN       = "#2a7a2a"
 BRAND_RUN_GREEN_HOVER = "#339933"
-BRAND_QUIT_RED        = "#d93025"
-BRAND_QUIT_RED_HOVER  = "#b8271b"
+BRAND_QUIT_RED        = "#b3261e"   # the same red as the TURBO Stop button (Bruce, 2026-12-23)
+BRAND_QUIT_RED_HOVER  = "#8c1d18"
 BRAND_NOTICE_ORANGE   = "#e68a00"   # update banner, model card, NVIDIA banner
 BRAND_NOTICE_HOVER    = "#fdf6e3"
 _GPU_BUILD_URL = "https://github.com/bruceherwig-dot/star-trail-cleanr/blob/main/docs/nvidia_gpu_setup.md"
@@ -5484,6 +5484,7 @@ class MainWindow(QMainWindow):
         self._step4_odd_note.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self._step4_odd_note.setVisible(False)
         layout.addWidget(self._step4_odd_note)
+        self._step4_skipped = (0, [])     # (load token, files left out for not being the main file type)
         self._step4_gaps = (0, [], [])    # (load token, long pauses, unusual file names) from the background load
         self._frame_limit.currentTextChanged.connect(
             lambda _t: self._on_step4_limit_changed())
@@ -5639,6 +5640,7 @@ class MainWindow(QMainWindow):
 
         self._error_label = QLabel("")
         self._error_label.setStyleSheet("color: red; font-size: 13px;")
+        self._error_label.setWordWrap(True)    # a long message must wrap, never widen the page
         layout.addWidget(self._error_label)
 
 
@@ -5684,7 +5686,7 @@ class MainWindow(QMainWindow):
         self._fast_btn.setStyleSheet(self._fast_btn_css)
         self._fast_btn.clicked.connect(self._run_fast_preview)
         mode_row.addLayout(_mode_column(
-            self._fast_btn, "One star trail picture, in minutes. Saves no cleaned photos."), 2)
+            self._fast_btn, "One cleaned picture, in minutes. No frames saved."), 2)
 
         self._run_btn = QPushButton("DEEP CLEAN")
         self._run_btn.setFixedHeight(50)
@@ -5696,7 +5698,7 @@ class MainWindow(QMainWindow):
         )
         self._run_btn.clicked.connect(self._run)
         mode_row.addLayout(_mode_column(
-            self._run_btn, "Cleans and saves every photo. More thorough; takes longer."), 3)
+            self._run_btn, "Cleans and saves every frame. More thorough; takes longer."), 3)
         self._setup_open_btn = QPushButton("Open Cleaned Folder")
         self._setup_open_btn.setFixedHeight(48)
         self._setup_open_btn.setStyleSheet(
@@ -6267,9 +6269,13 @@ class MainWindow(QMainWindow):
         elif not os.path.isdir(folder):
             self._frame_count_label.setText("Folder not found")
         else:
+            kept_files = []
             try:
-                count = sum(1 for n in os.listdir(folder)
-                            if os.path.splitext(n)[1].lower() in exts)
+                # The same list the run uses (one file per frame, and a stray file of another
+                # type left out), so this count matches the Step 4 line.
+                from modules.frame_list import gather_frames, dedupe_frames
+                kept_files = dedupe_frames(gather_frames(folder))
+                count = len(kept_files)
             except OSError:
                 count = 0
             if count == 0:
@@ -6277,10 +6283,7 @@ class MainWindow(QMainWindow):
             else:
                 dim_str = ""
                 try:
-                    first = next(
-                        os.path.join(folder, n) for n in sorted(os.listdir(folder))
-                        if os.path.splitext(n)[1].lower() in exts
-                    )
+                    first = kept_files[0]
                     from modules.io_safe import image_size as _image_size
                     _sz = _image_size(first)
                     if _sz is not None:
@@ -6347,6 +6350,7 @@ class MainWindow(QMainWindow):
         self._step4_folder = folder
         self._step4_row.set_total(1)    # back to 0/0 and hidden until loaded
         self._step4_names.setText("")
+        self._step4_skipped = (token, [])
         self._step4_pause_box.setVisible(False)
         self._step4_odd_note.setVisible(False)
         self._step4_pause_advice = None
@@ -6370,9 +6374,15 @@ class MainWindow(QMainWindow):
                 odd = odd_file_names(frames)
             except Exception:
                 odd = []
+            try:
+                from modules.frame_list import skipped_odd_type
+                skipped = skipped_odd_type(folder)
+            except Exception:
+                skipped = []
             if token != self._step4_token:
                 return                  # the user has moved on to another folder
             self._step4_gaps = (token, gaps, odd)
+            self._step4_skipped = (token, skipped)
             try:
                 self.step4_frames_ready.emit(folder, frames, token)
             except RuntimeError:
@@ -6512,15 +6522,27 @@ class MainWindow(QMainWindow):
         # overwrite the saved choice for the next, bigger folder (2026-12-13).
         asked = self._frame_limit.currentText().strip()
         if asked.isdigit() and int(asked) > n and n == total - self._step4_range.start():
-            self._step4_names.setText(
+            self._step4_set_names(
                 f"This folder has only {n:,} frames in range, so all {n:,} will be "
                 f"cleaned: {first} to {last}")
             return
         if n == 1:
-            self._step4_names.setText(f"Cleaning 1 of {total:,} frames: {first}")
+            self._step4_set_names(f"Cleaning 1 of {total:,} frames: {first}")
         else:
-            self._step4_names.setText(
+            self._step4_set_names(
                 f"Cleaning <b>{n:,}</b> of {total:,} frames: {first} to {last}")
+
+    def _step4_set_names(self, text):
+        """The Step 4 line, plus a second line naming any files left out for not being the
+        folder's main file type (a finished star trail picture among the JPGs), so a skip
+        is always visible."""
+        from modules.frame_list import odd_type_notice
+        token, names = self._step4_skipped
+        note = odd_type_notice(names) if token == self._step4_token else ""
+        if note:
+            from html import escape
+            text = f"{text}<br><span style='color:{BRAND_NOTICE_ORANGE};'>{escape(note)}</span>"
+        self._step4_names.setText(text)
 
     def _apply_step4_limit_to_bar(self):
         """The dropdown decides the window: a number puts the right grip that many
@@ -8936,9 +8958,9 @@ class MainWindow(QMainWindow):
         self._fast_total = len(sel)
         self._run_btn.setEnabled(False)
         self._fast_btn.setStyleSheet(
-            "QPushButton { background-color: #b3261e; color: white; font-size: 26px; "
-            "font-weight: bold; border-radius: 6px; border: none; }"
-            "QPushButton:hover { background-color: #8c1d18; }")
+            f"QPushButton {{ background-color: {BRAND_QUIT_RED}; color: white; font-size: 26px; "
+            f"font-weight: bold; border-radius: 6px; border: none; }}"
+            f"QPushButton:hover {{ background-color: {BRAND_QUIT_RED_HOVER}; }}")
         self._fast_btn.setText(f"Stop (0 of {len(sel)})")
         th = FastPreviewThread(manifest, folder, output, save_as, self)
         th.progress.connect(self._on_fast_progress)
@@ -9026,7 +9048,8 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QDialog
         took = ""
         try:
-            took = f"Made in {float(seconds):.0f} seconds."
+            _s = int(round(float(seconds)))
+            took = f"Made in {_s // 60}m {_s % 60}s." if _s >= 60 else f"Made in {_s}s."
         except ValueError:
             pass
         dlg = QDialog(self)
@@ -9055,7 +9078,7 @@ class MainWindow(QMainWindow):
         where.setTextInteractionFlags(Qt.TextSelectableByMouse)
         where.setStyleSheet(f"color: {CARD_TEXT}; font-size: 13px; background: transparent;")
         v.addWidget(where)
-        note = QLabel("TURBO is quicker but less thorough than DEEP CLEAN, which also saves cleaned photos.")
+        note = QLabel("TURBO is quicker but less thorough than DEEP CLEAN, which also saves cleaned frames.")
         note.setWordWrap(True)
         note.setAlignment(Qt.AlignCenter)
         note.setStyleSheet("color: gray; font-size: 14px; background: transparent;")
@@ -9088,6 +9111,12 @@ class MainWindow(QMainWindow):
     def _on_fast_failed(self, msg):
         """TURBO did not finish: say why, in plain words."""
         self._fast_finish_ui()
+        low = str(msg).lower()
+        if "sizes of input arguments do not match" in low:
+            msg = ("Some photos in the folder are a different size from the rest, so they "
+                   "cannot be combined. Take the odd one out of the folder and try again.")
+        elif len(str(msg)) > 220:
+            msg = str(msg)[:220].rstrip() + "..."
         self._error_label.setText(f"TURBO did not finish: {msg}")
 
     def _open_output_from_setup(self):
