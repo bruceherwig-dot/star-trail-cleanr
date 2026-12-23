@@ -2,6 +2,18 @@
 
 ---
 
+## v3.26-beta
+This release adds TURBO, a fast way to get a finished star trail picture, and teaches DEEP CLEAN to catch more of the long satellite and plane lines.
+
+- **New: TURBO.** One button makes a single star trail picture from your original photos in minutes. It uses no AI: it looks for the plane and satellite lines that show up in only one photo and leaves them out of the picture. It saves no cleaned photos, so use DEEP CLEAN when you want those. When the picture is ready, a Save As window asks where to put it. You can stop it at any time, and it will not let you save the picture inside your photo folder or your cleaned folder, where it could be mistaken for one of your frames.
+- **New main page layout.** The bottom of the main page now reads "Clean My Stars" with two big buttons, TURBO! and DEEP CLEAN. The Open Cleaned Folder and Star Trail & Timelapse buttons sit on the heading line, lined up above DEEP CLEAN.
+- **Improved: DEEP CLEAN catches more long satellite and plane lines.** After the AI has marked its lines, DEEP CLEAN now also checks each photo against the photos before and after it, and removes any long straight line the AI missed or marked only in part, including faint stretches with gaps in them. On one 222-photo night it found three satellites the AI had missed. It adds about 1.5 percent to a clean's time. It only works on the sky, never the ground.
+- **Improved: Gap Fill measures how far the stars moved using the sky only,** so a bright foreground no longer affects it.
+- **Fixed: leftover working folders.** The temporary folders the Star Trail tab uses are now cleaned up when a build finishes, when you stop it, when you close the window, and before a new build starts.
+- **Smoke tests:** 1,145 passing.
+
+---
+
 ## v3.25-beta
 This release makes the Star Trail tab faster and easier to watch while it works.
 
