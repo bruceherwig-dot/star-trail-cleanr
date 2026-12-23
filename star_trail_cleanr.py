@@ -3738,7 +3738,8 @@ class MainWindow(QMainWindow):
         <p style='margin-top:2px;'>Each frame is run through an AI YOLO segmentation model
         trained on thousands of manually labeled airplane and satellite trails across many
         cameras, lenses, and sky conditions. The model traces a mask over the trails it
-        finds before we apply the repair.</p>
+        finds before we apply the repair. TURBO skips the AI: it compares each frame
+        with the ones next to it and removes lines that appear in only one.</p>
 
         <h2 style='color:{BRAND_HEADING_BLUE}; margin-bottom:2px;'>How do you remove the trails you find?</h2>
         <p style='margin-top:2px;'>For each trail, Star Trail CleanR looks at the frames
@@ -3751,19 +3752,24 @@ class MainWindow(QMainWindow):
 
         <h2 style='color:{BRAND_HEADING_BLUE}; margin-bottom:2px;'>What is the workflow?</h2>
         <ol style='margin-top:2px;'>
-        <li><b>Browse.</b> Choose the folder where your star trail frames live.</li>
-        <li><b>Save.</b> Choose where to save your cleaned frames. The default
-        is a 'cleaned' folder inside your originals.</li>
-        <li><b>Mask (optional).</b> Paint over ground, buildings, and rocks so
-        the AI ignores them. Trees can be left unmasked.</li>
-        <li><b>Format.</b> Pick output format (.JPG, .TIF 8/16-bit)
-        and .JPG compression quality.</li>
-        <li><b>Run.</b> Sit back. Cleaned frames land in a <code>cleaned/</code>
-        folder next to your originals.</li>
-        <li><b>Stack.</b> Build your star trail or timelapse right in the app
-        (the Star Trail &amp; Timelapse window), or load the cleaned frames into
-        your favorite stacker (StarStaX, Sequator, Photoshop, etc.).</li>
+        <li><b>Choose Your Photos.</b> Pick the folder where your star trail frames
+        live. Use the Frame Range bar if you only want part of the night.</li>
+        <li><b>Create Foreground Mask (optional).</b> Paint over ground, buildings,
+        and rocks so they are ignored. Trees can be left unmasked.</li>
+        <li><b>Save Your Cleaned Photos.</b> Choose where your cleaned frames go
+        (the default is a 'cleaned' folder inside your originals), plus the output
+        format. If you pick JPG, you also choose the JPG quality.</li>
+        <li><b>Clean My Stars.</b> Pick TURBO! for a quickly cleaned star trail
+        picture, or DEEP CLEAN for the full clean.</li>
+        <li><b>Star Trail &amp; Timelapse.</b> Build your star trail or timelapse right
+        in the app, or load the cleaned frames into your favorite stacker
+        (StarStaX, Sequator, Photoshop, etc.).</li>
         </ol>
+
+        <h2 style='color:{BRAND_HEADING_BLUE}; margin-bottom:2px;'>TURBO or DEEP CLEAN?</h2>
+        <p style='margin-top:2px;'>TURBO makes one star trail picture in minutes and saves no
+        cleaned frames. DEEP CLEAN is the thorough one, and it saves every cleaned frame, which
+        you need for a timelapse or your own stacking.</p>
 
         <h2 style='color:{BRAND_HEADING_BLUE}; margin-bottom:2px;'>What are known limitations?</h2>
         <ul style='margin-top:2px;'>
