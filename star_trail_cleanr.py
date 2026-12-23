@@ -9115,6 +9115,9 @@ class MainWindow(QMainWindow):
         v.addLayout(row)
         self._fast_done_dlg = dlg
         dlg.show()
+        # Open the picture itself right away. It opens a moment after the panel shows, so the
+        # picture lands on top and the panel waits behind it.
+        QTimer.singleShot(400, lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(path)))
 
     def _on_fast_failed(self, msg):
         """TURBO did not finish: say why, in plain words."""

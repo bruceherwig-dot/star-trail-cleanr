@@ -322,3 +322,12 @@ def test_save_as_starts_on_the_desktop_unless_a_folder_is_remembered():
     src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
     block = src[src.index("def _choose_turbo_save_path"):src.index("def _run_fast_preview")]
     assert 'os.path.expanduser("~/Desktop")' in block.split("while True")[0], "the Desktop is the first choice"
+
+
+def test_the_saved_picture_opens_by_itself_after_the_ready_panel_shows():
+    src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
+    block = src[src.index("def _show_fast_done_dialog"):src.index("def _on_fast_failed")]
+    shown = block.index("dlg.show()")
+    opened = block.index("QTimer.singleShot(400")
+    assert opened > shown and "QUrl.fromLocalFile(path)" in block[opened:], \
+        "the picture must open after the panel shows, so it lands on top"
