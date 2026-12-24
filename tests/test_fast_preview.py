@@ -337,3 +337,121 @@ def test_the_ready_panel_says_how_many_frames_went_in():
     src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
     block = src[src.index("def _show_fast_done_dialog"):src.index("def _on_fast_failed")]
     assert 'getattr(self, "_fast_total"' in block and "frame{'s' if _n != 1 else ''}" in block
+
+
+def _failed_run_body():
+    import qt_offscreen
+    S, app, w, tmp = _window_for_done_tests()
+    try:
+        w._on_fast_failed("something broke")
+        assert not tmp.exists(), "a failed run must remove its temporary picture folder"
+        assert "did not finish" in w._error_label.text()
+    finally:
+        qt_offscreen.join_qt_threads(w, app)
+
+
+def _move_failure_body():
+    import qt_offscreen
+    from PySide6.QtWidgets import QMessageBox
+    S, app, w, tmp = _window_for_done_tests()
+    real = QMessageBox.warning
+    shown = []
+    QMessageBox.warning = staticmethod(lambda parent, title, text: shown.append(title))
+    try:
+        blocker = Path(tempfile.mkdtemp()) / "afile"
+        blocker.write_text("in the way")
+        good = Path(tempfile.mkdtemp()) / "night_TURBO.jpg"
+        picks = iter([str(blocker / "sub" / "night_TURBO.jpg"), str(good)])   # first one cannot work
+        w._ask_turbo_save_path = lambda start, name: next(picks)
+        w._on_fast_done(str(tmp / "TURBO.jpg"), "5")
+        assert len(shown) == 1, "one warning for the place that failed"
+        assert good.read_bytes() == b"jpegdata", "the picture must survive a failed move and save on the retry"
+    finally:
+        QMessageBox.warning = real
+        qt_offscreen.join_qt_threads(w, app)
+
+
+def test_a_failed_turbo_run_removes_its_temporary_folder():
+    with _keep_turbo_save_dir():
+        _failed_run_body()
+
+
+def test_a_failed_move_in_save_as_keeps_the_picture_and_asks_again():
+    with _keep_turbo_save_dir():
+        _move_failure_body()
+
+
+def test_turbo_waits_while_step4_is_still_reading_the_folder():
+    import star_trail_cleanr as S
+    with tempfile.TemporaryDirectory() as tmp:
+        class Txt:
+            def __init__(self, v): self.v = v
+            def text(self): return self.v
+
+        class Label:
+            def setText(self, v): self.msg = v
+
+        class Fake:
+            _fast_thread = None
+            _error_label = Label()
+            _folder_input = Txt(tmp)
+            _output_input = Txt("")
+            _step4_folder = tmp
+            _step4_loading = True
+
+            def _step4_selection(self):
+                raise AssertionError("must not look at the folder while Step 4 is still loading")
+        f = Fake()
+        S.MainWindow._run_fast_preview(f)
+        assert "still reading" in f._error_label.msg.lower()
+
+
+def test_a_failed_copy_never_damages_the_file_already_at_the_destination():
+    import star_trail_cleanr as S
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp, "TURBO.jpg")
+        src.write_bytes(b"new picture")
+        dest = Path(tmp, "out", "night_TURBO.jpg")
+        dest.parent.mkdir()
+        dest.write_bytes(b"the old one")
+        real = S.shutil.copyfile if hasattr(S, "shutil") else None
+        import shutil
+
+        def half_copy(a, b, **k):
+            Path(b).write_bytes(b"new pic")           # the copy stops partway
+            raise OSError(28, "No space left on device")
+        real_copy, shutil.copyfile = shutil.copyfile, half_copy
+        try:
+            try:
+                S._publish_file(str(src), str(dest))
+            except OSError:
+                pass
+            else:
+                raise AssertionError("a failed copy must raise")
+        finally:
+            shutil.copyfile = real_copy
+        assert dest.read_bytes() == b"the old one", "the existing file must be untouched"
+        assert [p.name for p in dest.parent.iterdir()] == ["night_TURBO.jpg"], "no half-copy left behind"
+        S._publish_file(str(src), str(dest))
+        assert dest.read_bytes() == b"new picture"
+        try:
+            S._publish_file(str(src), str(dest.parent))
+        except IsADirectoryError:
+            pass
+        else:
+            raise AssertionError("a folder is not a place to save a picture")
+
+
+def test_the_still_reading_flag_clears_only_for_the_current_folder_load():
+    import qt_offscreen
+    S, app, w, tmp = _window_for_done_tests()
+    try:
+        w._step4_token, w._step4_folder, w._step4_loading = 5, "/x", True
+        w._on_step4_frames_ready("/x", [], 4)          # an older load answering late
+        assert w._step4_loading is True
+        w._on_step4_frames_ready("/other", [], 5)      # right token, wrong folder
+        assert w._step4_loading is True
+        w._on_step4_frames_ready("/x", [], 5)
+        assert w._step4_loading is False
+    finally:
+        qt_offscreen.join_qt_threads(w, app)

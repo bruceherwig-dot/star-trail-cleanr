@@ -7,6 +7,7 @@ reads occasionally on long jobs. This module wraps the imread call with a
 fallback ladder so one bad read doesn't kill a whole batch, and exposes the
 underlying reason every reader gave so callers can show it to the user.
 """
+import os
 import time
 from pathlib import Path
 from typing import Optional, Tuple, Union
@@ -847,3 +848,53 @@ def run_captured(cmd, **kwargs):
     env.setdefault("PYTHONIOENCODING", "utf-8")
     return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", env=env, **kwargs)
+
+
+_OUTPUT_PICTURE_EXTS = (".jpg", ".jpeg", ".tif", ".tiff", ".png", ".insp")
+# Folders Star Trail CleanR itself creates inside an output folder (the current one, the old
+# workspace name, and the old masks folder). Any of them means "this is one of our outputs".
+_OUR_OUTPUT_MARKERS = ("STC Extras", "cleanr_workspace", "masks")
+
+
+def _holds_a_real_clean(folder: Path) -> bool:
+    """True when `folder` is a real Star Trail CleanR extras folder from a clean that ran,
+    not one that only holds a saved foreground mask. Saving a mask creates "STC Extras", so a
+    mask alone proves nothing; a run log or anything else the app writes does."""
+    try:
+        if not folder.is_dir():
+            return False
+        return any(not n.startswith(".") and n != "foreground_mask.png" for n in os.listdir(folder))
+    except OSError:
+        return False
+
+
+def foreign_name_clashes(output_dir: Union[str, Path], photo_paths, limit: int = 3):
+    """File names in `output_dir` that a run would write over, when the folder shows no sign
+    of being a Star Trail CleanR output folder (a folder that only holds a saved mask does not count).
+
+    Cleaned frames are saved straight into the output folder under their originals' names.
+    The app already refuses an output folder that IS the photo folder, but another night's
+    photo folder with matching camera names would have its originals replaced. Re-running
+    into a folder the app made earlier (it holds "STC Extras" and the like) is normal and
+    returns []. Returns up to `limit` clashing file names, or [] when it is safe.
+    """
+    out = Path(output_dir)
+    if not out.is_dir():
+        return []
+    if any(_holds_a_real_clean(out / m) for m in _OUR_OUTPUT_MARKERS):
+        return []
+    photo_stems = {Path(str(p)).stem.lower() for p in photo_paths}
+    clashes = []
+    try:
+        names = sorted(os.listdir(out))
+    except OSError:
+        return []
+    for name in names:
+        if name.startswith("."):
+            continue
+        stem, ext = os.path.splitext(name)
+        if ext.lower() in _OUTPUT_PICTURE_EXTS and stem.lower() in photo_stems:
+            clashes.append(name)
+            if len(clashes) >= limit:
+                break
+    return clashes

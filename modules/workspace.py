@@ -81,7 +81,7 @@ def plan_log_archive(workspace_dir):
     archive = os.path.join(workspace_dir, ARCHIVE_NAME)
     moves = []
     for pattern in _LOG_PATTERNS:
-        files = sorted(glob.glob(os.path.join(workspace_dir, pattern)))
+        files = sorted(glob.glob(os.path.join(glob.escape(workspace_dir), pattern)))
         for f in files[:-1]:                       # all but the newest (last after sort)
             moves.append((f, os.path.join(archive, os.path.basename(f))))
     return moves

@@ -148,6 +148,7 @@ class MaskGraphicsView(QGraphicsView):
         # The mask as it was when loaded or last saved, so closing can tell whether anything
         # was painted since (undoing back to the same picture counts as no change).
         self._saved_mask = None
+        self._forced_unsaved = False   # a failed save keeps the "unsaved" warning on
 
         # Undo
         self._undo_stack = []
@@ -275,6 +276,7 @@ class MaskGraphicsView(QGraphicsView):
         # Initialize blank mask (all 0 = nothing masked yet)
         self._mask_np = np.zeros((self._img_h, self._img_w), dtype=np.uint8)
         self._saved_mask = self._mask_np.copy()
+        self._forced_unsaved = False
         self._refresh_overlay()
         pad = 500
         self.setSceneRect(self._photo_item.boundingRect().adjusted(-pad, -pad, pad, pad))
@@ -320,15 +322,26 @@ class MaskGraphicsView(QGraphicsView):
                                  interpolation=cv2.INTER_NEAREST)
         self._mask_np = mask_np.copy()
         self._saved_mask = self._mask_np.copy()
+        self._forced_unsaved = False
         self._refresh_overlay()
 
     def mark_saved(self):
         """The mask as it is now counts as saved: closing will not ask about it."""
         self._saved_mask = None if self._mask_np is None else self._mask_np.copy()
+        self._forced_unsaved = False
+
+    def mark_unsaved(self):
+        """The save did not work: the painting counts as unsaved until a save succeeds,
+        even if it looks the same as before, so closing asks about it."""
+        self._forced_unsaved = True
 
     def has_unsaved_changes(self) -> bool:
-        """True when the mask differs from what was loaded or last saved."""
-        if self._mask_np is None or self._saved_mask is None:
+        """True when the mask differs from what was loaded or last saved, or a save failed."""
+        if self._mask_np is None:
+            return False
+        if self._forced_unsaved:
+            return True
+        if self._saved_mask is None:
             return False
         return not np.array_equal(self._mask_np, self._saved_mask)
 
@@ -1132,6 +1145,10 @@ class MaskPainterWidget(QWidget):
     def mark_saved(self):
         """Treat the mask as saved, so closing the window does not ask."""
         self._view.mark_saved()
+
+    def mark_unsaved(self):
+        """A save failed: keep the painting counted as unsaved so closing asks."""
+        self._view.mark_unsaved()
 
     def load_existing_mask(self, mask_path: str):
         """Load a saved mask PNG from disk so the user can continue editing it.

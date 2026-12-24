@@ -38,9 +38,17 @@ Everything follows from that:
 ## What happens during one run
 
 1. **Scan the folder** (`star_trail_cleanr.py`, `modules/frame_list.py`)
-   List the frames, drop duplicate RAW/JPG/TIFF twins of the same shot, order by
-   true capture time rather than filename, measure every file, keep the dominant
-   size and report anything skipped.
+   List the frames (the folder name is used literally, so a name with square brackets
+   works), keep one copy of each shot (twins with the same file name stem collapse, RAW
+   over TIFF over JPG; DEEP CLEAN's alternate puts RAW last), then apply the
+   "vast majority" file-type rule: when 99% or more of the shots are one type (JPG/JPEG/INSP
+   count together, TIF/TIFF together, all RAW together, others each alone), files of any
+   other type are left out and named in orange under the Frame Range bar; a matching copy of
+   the main type is restored if one exists. This rule knows the file type, not what is in the
+   file, so one real RAW exposure among 99 JPGs is skipped. Order by true capture time when
+   every frame has one, otherwise by number-aware file name. Measure every file, keep the
+   dominant size and report anything skipped. All of it lives in `dedupe_frames`, the one
+   choke point both the app and the engine use.
 2. **Plan the batches and write the manifest**
    Up to 20 frames per batch. The manifest is written *after* every filter has
    been applied, so it is exactly the list the plan counts.
@@ -140,9 +148,9 @@ the code.
 | `star_trail_cleanr.py` | The desktop app: every window, tab, and control, plus run orchestration. Large because it is the whole interface. Does no image work. |
 | `astro_clean_v5.py` | The cleaning engine. Command-line program, one batch per invocation. **This is the live engine.** |
 | `make_share_clip.py` | Star trail stacks and the before/after video. Also run as a worker process. |
-| `fast_preview.py` | The "Fast Preview" button on the Main page: ONE quick star trail picture from the ORIGINALS with single-frame airplane and satellite lines taken out (brighter than both neighbouring frames, line search, lighten-max stack). No AI, plain NumPy/OpenCV, runs as a worker process (`--cleanr-worker`), writes only `STC Extras/STC_fast_preview.jpg`, never cleaned frames. It can miss long faint dotted lines; the full clean is the finished version. Evidence and timings: `runs/fast_stage1`. |
+| `fast_preview.py` | **TURBO**, the orange button on the Main page: ONE quick star trail picture from the ORIGINALS with single-frame airplane and satellite lines taken out (brighter than both neighbouring frames, line search, lighten-max stack; the first and last frames use their one neighbour twice). No AI, plain NumPy/OpenCV, runs as a worker process (`--cleanr-worker`) that reads an ordered frame list and writes ONE JPEG to a temporary spot. Then the app opens a Save As window (it refuses the photo folder and the cleaned folder), moves the picture there, shows the ready panel ("N frames. Made in 2m 58s.") and opens the saved picture 0.4 s later so it lands on top. If the move fails the picture stays and Save As asks again. It saves no cleaned frames. Mixed 8-bit and 16-bit photos stack at 16-bit; a photo of a different size stops it with that photo named. It can miss faint dotted lines and some planes: it is built to be fast, not perfect. `STC Extras/STC_fast_preview.jpg` is only the worker's fallback when no explicit path is supplied. Evidence and timings: `runs/fast_stage1`. |
 | `timelapse_maker.py` | Timelapse rendering. |
-| `mask_painter.py` | The foreground-mask painting window. |
+| `mask_painter.py` | The foreground-mask painting widget; `MaskEditorWindow` in `star_trail_cleanr.py` hosts it. White is protected foreground, black may be cleaned. Back, the red X and the window's own close all go through one close handler: nothing changed closes at once, otherwise Save / Don't Save / Cancel (undoing back to the saved picture counts as no change). "Process the whole frame" sends a blank mask through the normal save step, which deletes any saved mask; a failed save keeps the painting counted as unsaved. |
 | `build_helper.py` | PyInstaller packaging. Touch with care: dropping a `--collect-all` line here breaks the frozen app for every new install while working perfectly from source. |
 
 ### `modules/` — the real work
@@ -165,6 +173,14 @@ Detection: `detect_trails.py`, `detect_pipeline.py`, `trail_grouper.py`,
   long side), the sky mask keeps it off the ground, and lines the AI already marked are skipped.
   Each addition prints "Second look: frame ... added a line ..." in the run output, and the
   timing table shows `neighbor.find` with pieces found, added and already marked.
+  Join rule: a shape too short or faint to count alone is added when its box lies within
+  `JOIN_GAP` (20 px) of a piece that counted (a line cut by two 640 px tiles). Bridge rule: a
+  faint shape not touching a counted piece is added when it lies on the same straight line
+  (direction within `BRIDGE_ANGLE` 4 degrees, centre within `BRIDGE_OFFSET` 10 px of the
+  other's path, up to `BRIDGE_GAP` 120 px away); only the shape's own box is added, never the
+  gap. The join checks box distance only, with no angle test. `gap_fill_patches` then closes
+  spaces up to `GAP_FILL_PX` (15 px) wide beside additions, in patches of at least 20 px,
+  clipped to the sky.
 - `static_filter_helpers.py`: checks for the step that throws out fixed objects
   (rooflines, fence posts) without throwing out a bright trail lying across them.
 - `box_mask.py`: holds each trail's mask as just the small box it covers, not a
@@ -206,7 +222,7 @@ how cleaning works today.
 `release_signer.py` (manual fallback), `check_gpu_wheels.py`,
 `smoke_built_bundle.py`, `diagnose_winsparkle.py`, `watch_ci.sh`
 
-### `tests/` — run with `python3 tests/run_all.py`, takes about a second
+### `tests/` — run with `python3 tests/run_all.py`, takes about 90 seconds
 Structural safety net, not a quality bar. Visual correctness is judged by eye.
 Many of these tests exist because a specific bug reached real users; each says so
 at the top, so a failure explains itself without archaeology.

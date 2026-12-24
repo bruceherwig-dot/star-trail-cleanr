@@ -333,6 +333,29 @@ def _open_folder_in_file_manager(path):
         return False
 
 
+def _publish_file(src, dest):
+    """Put the finished TURBO picture at `dest` without ever leaving a half-written file there.
+    The copy goes to a hidden temporary name beside the destination first, and only a complete
+    copy is renamed into place, so a failed copy (full drive, drive pulled out) cannot damage a
+    file that already sits at `dest`. A folder given as the destination is refused."""
+    import shutil
+    dest = os.path.abspath(dest)
+    if os.path.isdir(dest):
+        raise IsADirectoryError(f"{dest} is a folder. Type a file name for the picture.")
+    folder = os.path.dirname(dest)
+    os.makedirs(folder, exist_ok=True)
+    part = os.path.join(folder, "." + os.path.basename(dest) + ".stc_part")
+    try:
+        shutil.copyfile(src, part)
+        os.replace(part, dest)
+    except BaseException:
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        raise
+
+
 def _reveal_file_in_file_manager(path):
     """Show a FILE in the OS file manager with the file itself selected. Mac: Finder's
     reveal (open -R). Windows: Explorer's /select. Linux has no standard way to select a
@@ -800,7 +823,7 @@ def _star_trail_builds(baseline_path, cleaned_folder):
         # TIFF one from a newer, and the arrows must page through whatever is there.
         from make_share_clip import STAR_TRAIL_EXTS
         for _ext in STAR_TRAIL_EXTS:
-            cands += glob.glob(os.path.join(ws, "STC_star_trail_*" + _ext))
+            cands += glob.glob(os.path.join(glob.escape(ws), "STC_star_trail_*" + _ext))
             for _stem in ("STC_cleaned_star_trail", "STC_original_star_trail"):
                 cands.append(os.path.join(ws, _stem + _ext))
     return sorted({c for c in cands if os.path.isfile(c)},
@@ -1805,7 +1828,7 @@ class CleanerWorker(QThread):
                 dedupe_frames, glob_patterns, frame_too_small, MIN_FRAME_SHORT_SIDE,
                 natural_key)
             frames = sorted(set(
-                f for e in glob_patterns() for f in glob.glob(os.path.join(folder, e))
+                f for e in glob_patterns() for f in glob.glob(os.path.join(glob.escape(folder), e))
             ), key=natural_key)
             if not frames:
                 self.error.emit(f"No frames found in: {folder}")
@@ -5431,6 +5454,7 @@ class MainWindow(QMainWindow):
         # list has loaded (see _refresh_step4_frames); the row hides itself when a
         # folder has too few frames to trim. Not remembered between sessions.
         self._step4_ordered = []          # the run's frame order for this folder
+        self._step4_loading = False       # True while that list is being read
         self._step4_folder = ""           # the folder that list belongs to
         self._step4_token = 0             # newest load wins; stale ones are ignored
         self._step4_row = FrameRangeRow(100, 1, 3, skip_words=True)
@@ -6354,6 +6378,7 @@ class MainWindow(QMainWindow):
         token = self._step4_token
         self._step4_ordered = []
         self._step4_folder = folder
+        self._step4_loading = bool(folder and os.path.isdir(folder))
         self._step4_row.set_total(1)    # back to 0/0 and hidden until loaded
         self._step4_names.setText("")
         self._step4_skipped = (token, [])
@@ -6402,6 +6427,7 @@ class MainWindow(QMainWindow):
         show which files will be processed. Ignored if the folder changed again."""
         if token != self._step4_token or folder != self._step4_folder:
             return
+        self._step4_loading = False
         self._step4_ordered = list(frames)
         self._step4_row.set_total(len(frames))
         self._step4_prev = (0, 0)
@@ -6981,15 +7007,40 @@ class MainWindow(QMainWindow):
                 return
             self._mask_path = mask_path
         else:
+            # Every place an old mask can live: the output's extras folder, and the two legacy
+            # spots beside the photos (the old masks folder is moved into cleanr_workspace by
+            # migrate_workspace, which would bring a surviving copy back into use).
+            failed = []
             for old in (os.path.join(out, WORKSPACE_NAME, "foreground_mask.png") if out else "",
-                        os.path.join(folder, WORKSPACE_DIR, "foreground_mask.png")):
+                        os.path.join(folder, WORKSPACE_DIR, "foreground_mask.png"),
+                        os.path.join(folder, "masks", "foreground_mask.png")):
                 if old and os.path.exists(old):
                     try:
                         os.remove(old)
-                    except OSError:
-                        pass
+                    except OSError as err:
+                        failed.append((old, err))
+            if failed:
+                self._mask_clear_failed(failed)
+                return
             self._mask_path = None
         self._update_mask_status()
+
+    def _mask_clear_failed(self, failed):
+        """The old mask could not be deleted, so the next run would still use it. Say so, and
+        bring the editor back so the choice is not lost."""
+        QMessageBox.warning(
+            self, "Cannot remove the old mask",
+            "You chose to process the whole frame, but the mask saved earlier could not be "
+            "deleted, so the next run would still use it:\n\n"
+            + "\n".join(p for p, _e in failed)
+            + "\n\nCheck that the folder is not locked or on a read-only drive, then try again."
+            + f"\n\n(Detail: {type(failed[0][1]).__name__}: {failed[0][1]})")
+        if self._mask_window is not None:
+            try:
+                self._mask_window._painter.mark_unsaved()
+            except Exception:
+                pass
+            QTimer.singleShot(0, self._mask_window.show)
 
     def _mask_save_failed(self, out, err):
         """Tell the user the mask was not saved, then bring the mask editor back.
@@ -7011,9 +7062,13 @@ class MainWindow(QMainWindow):
                  "then save the mask again.\n\n"
                  f"(Detail: {type(err).__name__}: {err})")
         QMessageBox.warning(self, title, text)
-        # The editor closes itself right after handing us the mask, so reopen it
-        # on the next turn of the event loop.
+        # The painting stays counted as unsaved, so closing the editor again still asks.
+        # Make sure the editor is showing so the person can fix the folder and save again.
         if self._mask_window is not None:
+            try:
+                self._mask_window._painter.mark_unsaved()
+            except Exception:
+                pass
             QTimer.singleShot(0, self._mask_window.show)
 
     # ── Run ──────────────────────────────────────────────────────────────────
@@ -7057,6 +7112,31 @@ class MainWindow(QMainWindow):
                 "inside your photo folder."
             )
             return None
+        # The output folder may hold ANOTHER night's photos with the same camera names. Cleaned
+        # frames use their originals' names, so those would be replaced. Re-running into a folder
+        # this app made earlier is fine (see foreign_name_clashes).
+        try:
+            from modules.io_safe import foreign_name_clashes
+            from modules.frame_list import gather_frames as _gather, glob_patterns as _gp
+            # The cleaner scans with wildcards and the Step 4 list with gather_frames; they can
+            # differ on odd names, so the guard checks the names from both.
+            _names = set(_gather(folder)) | {
+                f for e in _gp() for f in glob.glob(os.path.join(glob.escape(folder), e))}
+            _clash = foreign_name_clashes(output, _names)
+        except Exception:
+            _clash = []
+        if _clash:
+            from PySide6.QtWidgets import QMessageBox as _QMB
+            _QMB.warning(
+                self,
+                "Pick a different output folder",
+                "The output folder already holds pictures with the same names as your photos "
+                f"({', '.join(_clash)}), and it does not look like a Star Trail CleanR output "
+                "folder. Cleaning into it would write over them.\n\n"
+                'Pick a different folder in Step 2, such as a "cleaned" folder '
+                "inside your photo folder."
+            )
+            return None
 
         # Pre-flight write check: try to create the output folder + write a small
         # probe file. Catches read-only drives, OneDrive sync conflicts, locked-down
@@ -7095,7 +7175,7 @@ class MainWindow(QMainWindow):
             import shutil as _shutil
             from modules.frame_list import glob_patterns as _glob_patterns
             _frames = sorted(set(
-                f for e in _glob_patterns() for f in glob.glob(os.path.join(folder, e))
+                f for e in _glob_patterns() for f in glob.glob(os.path.join(glob.escape(folder), e))
             ))
             if _frames:
                 _lim_text = self._frame_limit.currentText().strip()
@@ -8236,7 +8316,7 @@ class MainWindow(QMainWindow):
             from modules.io_safe import image_size as _isz
             from modules.frame_list import glob_patterns as _gp
             _first = sorted(f for e in _gp()
-                            for f in glob.glob(os.path.join(original_dir, e)))[:1]
+                            for f in glob.glob(os.path.join(glob.escape(original_dir), e)))[:1]
             _sz = _isz(_first[0]) if _first else None
             _need = (_sz[0] * _sz[1] * 3) if _sz else (60 * 1000 * 1000 * 3)
             _free = _ps.virtual_memory().available
@@ -8935,6 +9015,9 @@ class MainWindow(QMainWindow):
             self._error_label.setText(
                 "The output folder is your photo folder. Pick a different one in Step 2.")
             return
+        if self._step4_folder == folder and getattr(self, "_step4_loading", False):
+            self._error_label.setText("Still reading the folder. Try again in a moment.")
+            return
         sel = self._step4_selection() if self._step4_folder == folder else None
         if sel is None:
             try:
@@ -9032,18 +9115,22 @@ class MainWindow(QMainWindow):
         dest = ""
         while True:
             dest = self._choose_turbo_save_path(self._fast_folder, self._fast_output)
-            if dest or self._confirm_discard_turbo():
+            if not dest:
+                if self._confirm_discard_turbo():
+                    break
+                continue
+            try:
+                _publish_file(tmp_path, dest)
                 break
+            except Exception as e:
+                # The picture is still waiting in the temporary folder: say why and ask again.
+                QMessageBox.warning(self, "Could not save the picture there",
+                                    f"{e}\n\nYour TURBO picture is still here. Pick another place to save it.")
+                dest = ""
+                continue
         if not dest:
             self._fast_drop_tmp()
             self._error_label.setText("TURBO picture discarded. Nothing was saved.")
-            return
-        try:
-            os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
-            shutil.move(tmp_path, dest)
-        except Exception as e:
-            self._error_label.setText(f"Could not save the picture there: {e}")
-            self._fast_drop_tmp()
             return
         self._fast_drop_tmp()
         self._show_fast_done_dialog(dest, seconds)
@@ -9125,6 +9212,7 @@ class MainWindow(QMainWindow):
     def _on_fast_failed(self, msg):
         """TURBO did not finish: say why, in plain words."""
         self._fast_finish_ui()
+        self._fast_drop_tmp()
         low = str(msg).lower()
         if "sizes of input arguments do not match" in low:
             msg = ("Some photos in the folder are a different size from the rest, so they "
@@ -9736,7 +9824,7 @@ class TimelapsePanel(QWidget):
                                             create=False))
         cands = []
         for ext in ("mp4", "mov"):
-            cands += glob.glob(os.path.join(ws, "STC_timelapse_*." + ext))
+            cands += glob.glob(os.path.join(glob.escape(ws), "STC_timelapse_*." + ext))
         cands.sort(key=lambda p: os.path.getmtime(p), reverse=True)
         self._tl_builds = cands
         self._tl_idx = max(0, min(self._tl_idx, len(cands) - 1))
@@ -12359,13 +12447,22 @@ class MaskEditorWindow(QMainWindow):
     def _on_done(self, mask_np):
         """Painter finished. Re-emit the painted mask array via mask_saved
         (MainWindow writes it to disk) and close this window."""
+        # Counted as saved BEFORE handing it over: if the save then fails, MainWindow marks the
+        # painting unsaved again, the window stays open, and closing it later still asks.
+        self._painter.mark_saved()
         self.mask_saved.emit(mask_np)
-        self._painter.mark_saved()          # saved: closing must not ask again
+        if self._painter.has_unsaved_changes():
+            return                          # the save failed; the painting is still here
         self.close()
 
     def _on_skipped(self):
-        """The person chose to process the whole frame (no mask): nothing to save."""
+        """The person chose to process the whole frame (no mask). A blank mask goes through
+        the normal save step, which deletes any mask saved earlier, so the next run really
+        does use the whole frame."""
         self._painter.mark_saved()
+        self.mask_saved.emit(np.zeros((1, 1), dtype=np.uint8))
+        if self._painter.has_unsaved_changes():
+            return
         self.close()
 
     def _ask_save_before_closing(self):

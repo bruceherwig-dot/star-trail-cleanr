@@ -291,7 +291,7 @@ def skipped_odd_type(folder, prefer_raw=True):
     always visible."""
     import glob
     frames = sorted(set(
-        f for e in glob_patterns() for f in glob.glob(os.path.join(folder, e))
+        f for e in glob_patterns() for f in glob.glob(os.path.join(glob.escape(folder), e))
     ), key=natural_key)
     frames = dedupe_frames(frames, prefer_raw=prefer_raw, drop_odd_type=False)
     return [os.path.basename(str(p)) for p in odd_type_split(frames)[1]]
@@ -558,7 +558,7 @@ def ordered_frame_list_and_gaps(folder, prefer_raw=True):
     capture times are read once and used for both the ordering and the gap check."""
     import glob
     frames = sorted(set(
-        f for e in glob_patterns() for f in glob.glob(os.path.join(folder, e))
+        f for e in glob_patterns() for f in glob.glob(os.path.join(glob.escape(folder), e))
     ), key=natural_key)
     if not frames:
         return [], []

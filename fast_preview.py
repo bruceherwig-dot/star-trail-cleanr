@@ -104,6 +104,7 @@ def seeds(a,b,d,gm):
     # estimate noise from sampled sky
     s=r[::13,::13]
     if gm is not None:s=s[gm[::13,::13]==0]
+    if s.size==0:raise ValueError('The foreground mask covers the whole picture, so there is no sky to clean. Open the mask and paint only the ground.')
     t=max(2,int(np.percentile(s,95)*1.35+.5))
     out=np.zeros_like(r)
     out=scan_np(np.ascontiguousarray(r),t)
@@ -446,6 +447,20 @@ def ground(path, shape):
     return g, c.resize(g, None, fx=.5, fy=.5, interpolation=c.INTER_NEAREST)
 
 
+def stack_max(result, a):
+    """Lighten-max `a` into `result` and return the result. When one is 8-bit and the other
+    16-bit (a folder mixing JPGs with 16-bit TIFFs or RAW), the 8-bit one is brought up to
+    16-bit first (x257 maps 255 to 65535) and the stack becomes 16-bit; 16-bit values are
+    never changed."""
+    if a.dtype != result.dtype:
+        if result.dtype == np.uint8:
+            result = result.astype(np.uint16) * 257
+        else:
+            a = a.astype(np.uint16) * 257
+    c.max(result, a, result)
+    return result
+
+
 def fast_stack(frames, mask_path=None, progress=None):
     """Stack `frames` (ordered paths) with the single-frame lines taken out. Returns
     the stack at the frames' own depth. `progress(done, total)` is called per frame."""
@@ -460,10 +475,16 @@ def fast_stack(frames, mask_path=None, progress=None):
     tasks = {}
     result = None
 
-    def job(prev, cur, nxt):
+    size0 = first[3].shape[:2]
+
+    def job(prev, cur, nxt, names):
         a = prev.result()
         x = cur.result()
         z = nxt.result()
+        for frame, name in zip((a, x, z), names):
+            if frame[3].shape[:2] != size0:
+                raise ValueError(f"{name} is a different size from the first photo, so the photos cannot be "
+                                 "combined. Take it out of the folder and try again.")
         t, o, dots, ls = seeds(a[2], x[2], z[2], gm)
         tracks = verify(a[1], x[1], z[1], t, o, ls, dots)
         short = short_candidates(o, t, a[1], x[1], z[1])
@@ -492,7 +513,9 @@ def fast_stack(frames, mask_path=None, progress=None):
             return cache[i]
 
         def submit(i):
-            tasks[i] = pool.submit(job, get(i - 1 if i else 1), get(i), get(i + 1 if i < n - 1 else i - 1))
+            ia, ic = (i - 1 if i else 1), (i + 1 if i < n - 1 else i - 1)
+            names = tuple(os.path.basename(str(frames[k])) for k in (ia, i, ic))
+            tasks[i] = pool.submit(job, get(ia), get(i), get(ic), names)
             cache.pop(i - 2, None)
 
         for i in range(min(window, n)):
@@ -522,7 +545,7 @@ def fast_stack(frames, mask_path=None, progress=None):
             if result is None:
                 result = a.copy()
             else:
-                c.max(result, a, result)
+                result = stack_max(result, a)
             if progress:
                 progress(i + 1, n)
     return result
