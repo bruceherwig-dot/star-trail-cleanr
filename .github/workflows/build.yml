@@ -473,7 +473,8 @@ jobs:
     # HARD-FAILS the build if the live feeds don't advertise the new version.
     # "Build green" now means "users will actually get this update."
     needs: [release]
-    runs-on: macos-latest
+    # macos-15, not macos-latest (macos-26 stalled with no runner on v3.27 to v3.29; see build-mac).
+    runs-on: macos-15
     if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
