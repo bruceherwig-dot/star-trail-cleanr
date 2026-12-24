@@ -31,7 +31,10 @@ jobs:
 
   build-mac:
     needs: lint
-    runs-on: macos-latest
+    # Pinned to macos-15 (arm64), not macos-latest. macos-latest became macos-26-arm64, a new
+    # image with scarce runners: v3.27, v3.28 and v3.29 each had this job cancelled by GitHub after
+    # 15 minutes with no runner (zero steps run). The Intel job pins macos-15-intel and never stalled.
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
