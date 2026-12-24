@@ -2,6 +2,19 @@
 
 ---
 
+## v3.29-beta
+This release fixes a batch of problems found in a careful review of the code. Most are things that only go wrong on unusual folders or after a failed save, but each one could have cost you a clean or a mask.
+
+- **Fixed: folder names with square brackets.** A folder called "Night[1]" used to list photos from a different folder. Folder names are now read exactly as written.
+- **Fixed: DEEP CLEAN no longer overwrites another night's photos.** If the output folder already holds same-named pictures that did not come from a clean, the run stops and tells you, instead of replacing them.
+- **Fixed: TURBO with mixed 8-bit and 16-bit photos** now combines them instead of stopping. If one photo is a different size, the message names that photo.
+- **Fixed: TURBO Save As.** The picture is copied to a temporary name and renamed only when complete, so a failed save cannot damage a picture already there, and a failed save asks again instead of throwing the picture away. A failed or stopped TURBO run now cleans up its temporary folder. Clicking TURBO while the folder is still being read now waits for the Frame Range instead of skipping it.
+- **Fixed: Foreground Mask.** A mask that fails to save keeps its warning when you close the window. Choosing "Process the whole frame" now clears every old saved mask, and if one cannot be deleted you are told. A fully painted mask no longer crashes.
+- **Improved: ARCHITECTURE.md** brought up to date for the next developer.
+- **Smoke tests:** 1,184 passing.
+
+---
+
 ## v3.28-beta
 This release makes TURBO nicer to finish with and brings the FAQ tab up to date.
 
