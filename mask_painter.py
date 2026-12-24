@@ -1130,7 +1130,7 @@ class MaskPainterWidget(QWidget):
         self._frame_pos_lbl.setText(
             f"Photo {self._frame_idx + 1} of {n}"
             + (f"  ({_skipped} unreadable skipped)" if _skipped else ""))
-        self._frame_pos_lbl.setToolTip(Path(self._frame_paths[self._frame_idx]).name)
+        self._frame_pos_lbl.setAccessibleDescription(Path(self._frame_paths[self._frame_idx]).name)
         self._prev_frame_btn.setEnabled(self._frame_idx > 0)
         self._next_frame_btn.setEnabled(self._frame_idx < n - 1)
 

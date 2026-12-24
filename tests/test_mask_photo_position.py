@@ -27,7 +27,7 @@ def test_position_label_follows_the_arrows():
     M_cls = [c for c in vars(M).values() if isinstance(c, type) and hasattr(c, "_update_frame_nav")][0]
     M_cls._update_frame_nav(b)
     assert b._frame_pos_lbl.text() == "Photo 12 of 300", b._frame_pos_lbl.text()
-    assert b._frame_pos_lbl.toolTip() == "IMG_0011.tif"
+    assert b._frame_pos_lbl.accessibleDescription() == "IMG_0011.tif"
     b._frame_idx = 299
     M_cls._update_frame_nav(b)
     assert b._frame_pos_lbl.text() == "Photo 300 of 300"

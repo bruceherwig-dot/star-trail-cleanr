@@ -1249,14 +1249,13 @@ def read_clean_note(output_folder):
 
 
 def _gray_out_combo_item(combo, data, tooltip=""):
-    """Make the dropdown entry whose data is `data` visible but unselectable
-    (grayed out), with an optional tooltip saying why."""
+    """Make the dropdown entry whose data is `data` visible but unselectable (grayed out).
+    `tooltip` is accepted for the callers' sake but never shown: the app has no hover popups.
+    The reason a choice is greyed out is said in the circle-i beside that dropdown."""
     idx = combo.findData(data)
     item = combo.model().item(idx) if idx >= 0 else None
     if item is not None:
         item.setFlags(item.flags() & ~Qt.ItemIsEnabled & ~Qt.ItemIsSelectable)
-        if tooltip:
-            item.setToolTip(tooltip)
 
 
 def folder_has_image_frames(folder):
@@ -4426,7 +4425,7 @@ class MainWindow(QMainWindow):
         _support_text.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         _support_inner.addWidget(_heart_lbl)
         _support_inner.addWidget(_support_text)
-        support_btn.setToolTip("Support this project")
+        support_btn.setAccessibleName("Support this project")   # read by screen readers; no hover popup
         support_btn.clicked.connect(lambda: __import__('webbrowser').open(
             "https://bruceherwigphotographer.square.site/product/tip-jar/WCQQP7HM4SGFWSNBSAFNX7QF"))
         outer.addWidget(support_btn)
@@ -4440,7 +4439,7 @@ class MainWindow(QMainWindow):
             f"border-radius: 4px; border: none; }}"
             f"QPushButton:hover {{ background-color: {BRAND_QUIT_RED_HOVER}; }}"
         )
-        quit_btn.setToolTip("Quit Star Trail CleanR")
+        quit_btn.setAccessibleName("Quit Star Trail CleanR")
         quit_btn.clicked.connect(self.close)
         outer.addWidget(quit_btn)
 
@@ -4480,7 +4479,7 @@ class MainWindow(QMainWindow):
 
         dismiss_btn = QPushButton("✕")
         dismiss_btn.setFixedSize(28, 28)
-        dismiss_btn.setToolTip("Dismiss for this session")
+        dismiss_btn.setAccessibleName("Dismiss for this session")
         dismiss_btn.setStyleSheet(
             "QPushButton { background: transparent; color: white; font-size: 16px; "
             "font-weight: bold; border: none; }"
@@ -5242,13 +5241,12 @@ class MainWindow(QMainWindow):
             f"background: transparent;")
         if tone == "warn":
             self._header_gpu.setCursor(Qt.PointingHandCursor)
-            self._header_gpu.setToolTip(
+            self._header_gpu.setAccessibleDescription(
                 "This computer has a graphics card that isn't being used. "
                 "Click to open Settings.")
             self._header_gpu.mousePressEvent = lambda e: self._open_settings_tab()
         else:
             self._header_gpu.setCursor(Qt.ArrowCursor)
-            self._header_gpu.setToolTip("")
             self._header_gpu.mousePressEvent = lambda e: None
 
     def _open_settings_tab(self):
@@ -5352,11 +5350,12 @@ class MainWindow(QMainWindow):
             "background: transparent; } QPushButton:hover { color: #1a1a1a; }")
         self._clear_btn.setFixedHeight(30)
         self._clear_btn.setCursor(Qt.PointingHandCursor)
-        self._clear_btn.setToolTip("Reset this page: folders, mask, frame range and output options "
-                                   "go back to their starting values. Your photos and saved masks "
-                                   "are not touched.")
         self._clear_btn.clicked.connect(self._clear_main_page)
         _head_row.addWidget(self._clear_btn, 0, Qt.AlignTop)
+        _reset_i = _info_icon(
+            "Puts this page back to its starting values: folders, mask, frame range and output "
+            "options. Your photos and saved masks are not touched.")
+        _head_row.addWidget(_reset_i, 0, Qt.AlignTop)
         layout.addLayout(_head_row)
 
         subtitle = QLabel(
@@ -5620,6 +5619,11 @@ class MainWindow(QMainWindow):
         # so their real preference comes back with the next 16-bit-capable folder.
         self._format_user_choice = None
         hp_row.addWidget(self._format_combo)
+        hp_row.addWidget(_info_icon(
+            "JPG makes smaller files and suits sharing. TIFF keeps the most detail for editing, and "
+            "16-bit keeps the most of all but makes much bigger files. TIFF 16-bit is greyed out "
+            "when your photos are JPEG or 8-bit, because a bigger file would not hold any more "
+            "detail. JPG quality: a higher number makes a larger, cleaner file."))
         hp_row.addSpacing(12)
 
         self._jpeg_quality_label = QLabel("JPG quality:")
@@ -6690,10 +6694,6 @@ class MainWindow(QMainWindow):
         flags = item.flags()
         item.setFlags((flags & ~Qt.ItemIsEnabled) if all_jpeg
                       else (flags | Qt.ItemIsEnabled))
-        item.setToolTip(
-            "Your frames are JPEG, which is already 8-bit. A 16-bit file would "
-            "be about thirty times larger without holding any more detail."
-            if all_jpeg else "")
 
         self._format_auto_change = True
         try:
@@ -9415,22 +9415,133 @@ _CREATOR_PANEL_SPACING = 10
 _PREVIEW_W, _PREVIEW_H = 420, 240
 
 
+class InfoPopover(QWidget):
+    """The explanation card an info "i" opens, built the way an Apple popover works: a rounded
+    card with a small arrow pointing at the "i". It is a pop-up window, so Qt closes it on the next
+    click anywhere else or on Escape, and only one can be open at a time. It never opens by
+    hovering. The text flows in natural lines (no hard line breaks) and the card is kept inside
+    the screen. Colours come from the app palette, so it follows light and dark mode."""
+    _WIDTH = 300
+    _PAD = 12
+    _ARROW = 9
+    _SHADOW = 10
+
+    def __init__(self, text, parent=None):
+        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self._label = QLabel(" ".join(str(text).split()))
+        self._label.setWordWrap(True)
+        self._label.setFixedWidth(self._WIDTH - 2 * self._PAD)
+        self._label.setTextInteractionFlags(Qt.NoTextInteraction)
+        self._label.setStyleSheet("background: transparent;")
+        self._arrow_x = self._WIDTH // 2
+        self._arrow_up = True
+        lay = QVBoxLayout(self)
+        self._lay = lay
+        self._set_margins()
+        lay.addWidget(self._label)
+
+    def _set_margins(self):
+        m = self._SHADOW
+        top = m + (self._ARROW if self._arrow_up else 0) + self._PAD // 2
+        bottom = m + (0 if self._arrow_up else self._ARROW) + self._PAD // 2
+        self._lay.setContentsMargins(m + self._PAD, top, m + self._PAD, bottom)
+
+    def paintEvent(self, _e):
+        from PySide6.QtGui import QPainterPath
+        from PySide6.QtCore import QRectF, QPointF
+        pal = QApplication.palette()
+        fill = pal.color(QPalette.Base)
+        edge = pal.color(QPalette.Mid)
+        pt = QPainter(self)
+        pt.setRenderHint(QPainter.Antialiasing, True)
+        m, ar = self._SHADOW, self._ARROW
+        body = QRectF(m, m + (ar if self._arrow_up else 0),
+                      self.width() - 2 * m, self.height() - 2 * m - ar)
+        ax = min(max(self._arrow_x, m + 18), self.width() - m - 18)
+        path = QPainterPath()
+        path.addRoundedRect(body, 10, 10)
+        tri = QPainterPath()
+        if self._arrow_up:
+            tri.moveTo(QPointF(ax - ar, body.top() + 0.5)); tri.lineTo(QPointF(ax, body.top() - ar))
+            tri.lineTo(QPointF(ax + ar, body.top() + 0.5))
+        else:
+            tri.moveTo(QPointF(ax - ar, body.bottom() - 0.5)); tri.lineTo(QPointF(ax, body.bottom() + ar))
+            tri.lineTo(QPointF(ax + ar, body.bottom() - 0.5))
+        tri.closeSubpath()
+        shape = path.united(tri)
+        for grow, alpha in ((5, 10), (3, 14), (1, 22)):  # soft shadow: a few faint layers
+            sh = QPainterPath(); sh.addRoundedRect(body.adjusted(-grow, 1, grow, grow + 2), 10 + grow, 10 + grow)
+            pt.setPen(Qt.NoPen); pt.setBrush(QColor(0, 0, 0, alpha)); pt.drawPath(sh)
+        pt.setPen(edge); pt.setBrush(fill); pt.drawPath(shape)
+        pt.setPen(Qt.NoPen); pt.drawPath(tri)            # the arrow joins the card with no seam
+        pt.end()
+
+    def show_for(self, icon):
+        """Open the card under `icon` (above it when there is no room), arrow on the icon."""
+        from PySide6.QtCore import QPoint
+        self.adjustSize()
+        c = icon.mapToGlobal(icon.rect().center())
+        scr = QApplication.screenAt(c) or QApplication.primaryScreen()
+        area = scr.availableGeometry()
+        below = icon.mapToGlobal(QPoint(icon.rect().center().x(), icon.rect().bottom()))
+        above = icon.mapToGlobal(QPoint(icon.rect().center().x(), icon.rect().top()))
+        self._arrow_up = below.y() + 4 + self.height() <= area.bottom()
+        self._set_margins(); self.adjustSize()
+        x = c.x() - self.width() // 2
+        x = min(max(area.left() + 4, x), area.right() - self.width() - 4)
+        y = below.y() + 2 if self._arrow_up else above.y() - self.height() - 2
+        self._arrow_x = c.x() - x
+        self.move(x, y)
+        self.show()
+
+
+class InfoIcon(QLabel):
+    """A small blue circled "i". Clicking it (or pressing Space or Return while it has focus)
+    opens an InfoPopover with the text; clicking it again closes it. Hovering does nothing."""
+    _last_closed = 0.0
+
+    def __init__(self, text):
+        super().__init__("i")
+        self._text = text
+        self._pop = None
+        self.setFixedSize(20, 20)
+        self.setAlignment(Qt.AlignCenter)
+        self.setStyleSheet(f"background: {BRAND_TAB_ACTIVE_BG}; color: white; border-radius: 10px; "
+                           "font-weight: bold; font-style: italic;")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName("More information")
+
+    def _open(self):
+        import time
+        # The click that closes an open card lands on this "i" first; it must not reopen it.
+        if time.monotonic() - InfoIcon._last_closed < 0.25:
+            return
+        self._pop = InfoPopover(self._text, self.window())
+        self._pop.destroyed.connect(self._card_closed)
+        self._pop.show_for(self)
+
+    @staticmethod
+    def _card_closed(*_):
+        import time
+        InfoIcon._last_closed = time.monotonic()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._open()
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self._open()
+        else:
+            super().keyPressEvent(e)
+
+
 def _info_icon(text):
-    """A small blue circled "i". Hovering shows `text`; clicking shows it too, because hover
-    tips do not always appear in this app."""
-    from PySide6.QtGui import QCursor
-    import textwrap
-    text = "\n".join(textwrap.wrap(text, 46))     # tooltips do not wrap by themselves: a long
-    # line ran off the edge of the window (Bruce, 2026-12-16)
-    ic = QLabel("i")
-    ic.setFixedSize(20, 20)
-    ic.setAlignment(Qt.AlignCenter)
-    ic.setStyleSheet(f"background: {BRAND_TAB_ACTIVE_BG}; color: white; border-radius: 10px; "
-                     "font-weight: bold; font-style: italic;")
-    ic.setCursor(Qt.PointingHandCursor)
-    ic.setToolTip(text)
-    ic.mousePressEvent = lambda e: QToolTip.showText(QCursor.pos(), text, ic)
-    return ic
+    """The info "i" with its click-to-open card (see InfoIcon / InfoPopover)."""
+    return InfoIcon(text)
 
 
 def _make_preview_arrow(glyph, on_click):
@@ -9576,7 +9687,7 @@ class TimelapsePanel(QWidget):
             r.addStretch(1)
             lay.addLayout(r)
 
-        def _pair_row(text1, combo1, text2, combo2, trailing=None):
+        def _pair_row(text1, combo1, text2, combo2, trailing=None, mid=None):
             """Two short dropdowns on one line: the first with the usual label column,
             the second with its own bold label right after it."""
             r = QHBoxLayout()
@@ -9588,6 +9699,9 @@ class TimelapsePanel(QWidget):
             _l.setFont(_lf)
             r.addWidget(_l)
             r.addWidget(_fit_combo(combo1))
+            if mid is not None:
+                r.addSpacing(6)
+                r.addWidget(mid)
             r.addSpacing(10)
             _l2 = QLabel(text2)
             _l2.setFont(_lf)
@@ -9619,7 +9733,17 @@ class TimelapsePanel(QWidget):
                                  "Available after a cleaning run finishes.")
             if original_folder and os.path.isdir(original_folder):
                 self._source_cb.setCurrentIndex(self._source_cb.findData("original"))
-        _row("Source", self._source_cb)
+        _src_i = _info_icon(
+            "Cleaned frames are the photos Star Trail CleanR cleaned for you, with the planes and "
+            "satellites taken out. They are available once a cleaning run has finished. Original "
+            "uncleaned frames are your own photos, untouched.")
+        _src_row = QHBoxLayout()
+        _src_lab = QLabel("Source"); _src_lab.setFixedWidth(90)
+        _src_lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        _sf = _src_lab.font(); _sf.setBold(True); _src_lab.setFont(_sf)
+        _src_row.addWidget(_src_lab); _src_row.addWidget(_fit_combo(self._source_cb)); _src_row.addWidget(_src_i)
+        _src_row.addStretch(1)
+        lay.addLayout(_src_row)
 
         # Frame Range: leave out frames at the start and/or the end. A timelapse has
         # no automatic test-shot skip, so these numbers count from the very first and
@@ -9644,7 +9768,17 @@ class TimelapsePanel(QWidget):
         self._style_cb.addItem("Building Trails (star accumulation)", "accumulate")
         # No explanatory line under this one: the option names say what each
         # style does. Smoothing keeps its note because "3 frames" does not.
-        _row("Style", self._style_cb)
+        _sty_row = QHBoxLayout()
+        _sty_lab = QLabel("Style"); _sty_lab.setFixedWidth(90)
+        _sty_lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        _sty_lab.setFont(_sf)
+        _sty_row.addWidget(_sty_lab); _sty_row.addWidget(_fit_combo(self._style_cb))
+        _sty_row.addWidget(_info_icon(
+            "Moving Stars is the traditional timelapse: one photo per frame of the video, with the "
+            "sky drifting past. Building Trails keeps every photo so far, so the star trails draw "
+            "themselves, and the last frame is the finished star trail."))
+        _sty_row.addStretch(1)
+        lay.addLayout(_sty_row)
 
         self._size_cb = QComboBox()
         # No "Full resolution" option: H.264 (and QuickTime) won't play frames
@@ -9660,7 +9794,6 @@ class TimelapsePanel(QWidget):
         for key, label in (("4k", "4K"), ("2k", "2K"), ("1080p", "1080p")):
             self._size_cb.addItem(label, key)
         self._size_cb.setCurrentIndex(self._size_cb.findData("2k"))
-        self._size_cb.setToolTip("The video's picture size.")
 
         # Quality (added 2026-11-24, a professional timelapse user asked for higher
         # bitrates to edit with). The number is in the menu so nobody has to guess
@@ -9673,17 +9806,14 @@ class TimelapsePanel(QWidget):
                            ("maximum", "Maximum: biggest files")):
             self._quality_cb.addItem(label, key)
         self._quality_cb.setCurrentIndex(self._quality_cb.findData("standard"))
-        self._quality_cb.setToolTip(
-            "Standard (about 30 Mbps) keeps dark sky and clouds clean and suits sharing.\n"
-            "High is about 60 Mbps and Maximum about 100 Mbps.\n"
-            "High and Maximum keep more detail for editing the video further,\n"
-            "but make much bigger files. Facebook, YouTube and Instagram\n"
-            "re-compress uploads, so the extra is lost there.")
         self._fps_cb = QComboBox()
         for v in (6, 12, 15, 24, 30, 60):
             self._fps_cb.addItem(f"{v} fps", v)
         self._fps_cb.setCurrentIndex(self._fps_cb.findData(24))  # default 24; _restore_choices overrides if saved
-        _pair_row("Size", self._size_cb, "Frame rate", self._fps_cb)
+        _pair_row("Size", self._size_cb, "Frame rate", self._fps_cb, trailing=_info_icon(
+            "Size is the video's picture size. 2K suits sharing, and 4K makes a much bigger file. "
+            "Frame rate is how many photos play each second: a higher number plays faster and makes "
+            "a shorter video."))
 
         # Smoothing: each movie frame is a Lighten (brightest-pixel) stack of
         # the last N frames -- smooths flicker at the cost of the stars
@@ -9695,12 +9825,17 @@ class TimelapsePanel(QWidget):
         for v in (2, 3, 4, 5):
             self._blend_cb.addItem(f"{v} frames", v)
         self._blend_cb.setCurrentIndex(self._blend_cb.findData(3))  # default 3; _restore_choices overrides if saved
-        # The explanation lives in a blue "i" beside the dropdown (hover or click), not in a
+        # The explanation lives in a blue "i" beside the dropdown (click), not in a
         # line of text under it: that line cost a row of window height.
         self._blend_hint = _info_icon(
             "Smoothing blends each movie frame with the previous ones. Higher values smooth "
             "out flicker, but stretch each star into a slightly longer streak.")
-        _pair_row("Quality", self._quality_cb, "Smoothing", self._blend_cb, self._blend_hint)
+        _pair_row("Quality", self._quality_cb, "Smoothing", self._blend_cb, self._blend_hint,
+                  mid=_info_icon(
+            "Standard (about 30 Mbps) keeps dark sky and clouds clean and suits sharing. High is "
+            "about 60 Mbps and Maximum about 100 Mbps. High and Maximum keep more detail for "
+            "editing the video further, but make much bigger files. Facebook, YouTube and Instagram "
+            "re-compress every video you upload, so the extra quality is lost on those sites."))
 
         # Smoothing has no meaning in Building Trails: that style keeps EVERY
         # earlier photo permanently, so a rolling window of 3 is neither more nor
@@ -9713,7 +9848,15 @@ class TimelapsePanel(QWidget):
         self._fmt_cb = QComboBox()
         self._fmt_cb.addItem(".mp4", "mp4")
         self._fmt_cb.addItem(".mov", "mov")
-        _row("Format", self._fmt_cb)
+        _fmt_row = QHBoxLayout()
+        _fmt_lab = QLabel("Format"); _fmt_lab.setFixedWidth(90)
+        _fmt_lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter); _fmt_lab.setFont(_sf)
+        _fmt_row.addWidget(_fmt_lab); _fmt_row.addWidget(_fit_combo(self._fmt_cb))
+        _fmt_row.addWidget(_info_icon(
+            "The picture is the same in both. .mp4 plays almost everywhere. .mov is the file type "
+            "QuickTime and many video editors use."))
+        _fmt_row.addStretch(1)
+        lay.addLayout(_fmt_row)
 
         self._restore_choices()
 
@@ -10269,7 +10412,6 @@ class FrameRangeSlider(QWidget):
         self.setFixedHeight(36)
         self.setMinimumWidth(160)
         self.setCursor(Qt.SizeHorCursor)
-        self.setToolTip("Drag a grip inward to leave out frames at that end")
 
     def start(self):
         """How many frames are skipped at the start."""
@@ -10781,6 +10923,13 @@ class StarTrailPanel(QWidget):
         _ff = _fmt_lbl.font(); _ff.setBold(True); _fmt_lbl.setFont(_ff)
         _sp.addWidget(_fmt_lbl)
         _sp.addWidget(_fit_combo(self._fmt_cb))
+        _sp.addWidget(_info_icon(
+            "Cleaned frames are the photos Star Trail CleanR cleaned for you, with the planes and "
+            "satellites taken out. They are available once a cleaning run has finished. Original "
+            "uncleaned frames are your own photos, untouched. JPG makes smaller files and suits "
+            "sharing. TIFF keeps the most detail for editing, and 16-bit keeps the most of all but "
+            "makes much bigger files. A choice is greyed out when your photos cannot fill it, "
+            "because a bigger file would not hold any more detail."))
         _row("Source", _src_pair, fit=True)
 
         # Frame Range: leave out frames at the start and/or the end of the
@@ -10821,20 +10970,12 @@ class StarTrailPanel(QWidget):
         _mv = QVBoxLayout(_mode_w); _mv.setContentsMargins(0, 0, 0, 0); _mv.setSpacing(6)
         self._mode_normal = QRadioButton("Normal (Lighten)")
         self._mode_comet = QRadioButton("Comet Mode")
-        self._mode_comet.setToolTip(
-            "Each star leaves a fading tail. Anything that moves on the\n"
-            "ground leaves a tail too. The normal star trail saved next to\n"
-            "the result has the untouched ground, for replacing it.")
         self._mode_group = QButtonGroup(self)
         self._mode_group.addButton(self._mode_normal)
         self._mode_group.addButton(self._mode_comet)
         # Fading Ends: every trail fades in at its start and out at its end; the
         # middle of the sequence stays full brightness (make_share_clip --taper).
         self._mode_taper = QRadioButton("Fading Ends")
-        self._mode_taper.setToolTip(
-            "Trails fade in at the start and fade out at the end. Anything\n"
-            "that moves on the ground fades too. The normal star trail saved\n"
-            "next to the result has the untouched ground, for replacing it.")
         self._mode_group.addButton(self._mode_taper)
         self._mode_normal.setChecked(True)
         # Gap 12 (was 18): the three choices fit a narrower window. Each choice keeps
@@ -10842,16 +10983,28 @@ class StarTrailPanel(QWidget):
         # cut "Normal (Lighten)" to "Normal (Ligh" (Bruce, 2026-12-13; see
         # CreatorWindow.showEvent).
         _rb = QHBoxLayout(); _rb.setContentsMargins(0, 0, 0, 0); _rb.setSpacing(12)
+        # One circle-i after EACH style, each explaining only its own (Bruce, 2026-12-24: a single i
+        # after Fading Ends looked as if it belonged to Fading Ends alone).
         _rb.addWidget(self._mode_normal)
+        _rb.addWidget(_info_icon("The usual star trail: every star leaves a line."))
         _rb.addWidget(self._mode_comet)
+        _rb.addWidget(_info_icon(
+            "Each star gets a fading tail. Anything that moves on the ground leaves a tail too. "
+            "The normal star trail saved next to the result has the untouched ground, for "
+            "replacing it."))
         _rb.addWidget(self._mode_taper)
+        _rb.addWidget(_info_icon(
+            "The trails fade in at the start and fade out at the end. Anything that moves on the "
+            "ground fades too. The normal star trail saved next to the result has the untouched "
+            "ground, for replacing it."))
         _rb.addStretch(1)
         _mv.addLayout(_rb)
         _too_short = 0 < getattr(self, "_seq_used", 0) < _msc.TAPER_MIN_SEQUENCE if _total else False
         if _too_short:
             self._mode_taper.setEnabled(False)
-            self._mode_taper.setToolTip("Needs at least "
-                                        f"{_msc.TAPER_MIN_SEQUENCE} frames to show.")
+            _short = QLabel(f"Fading Ends needs at least {_msc.TAPER_MIN_SEQUENCE} frames to show.")
+            _short.setStyleSheet(f"font-size: 12px; color: {MUTED_TEXT};")
+            _mv.addWidget(_short)
 
         # ONE Length choice for Comet and Fading Ends (merged 2026-11-19: the two
         # dropdowns carried different percentages behind the same three words, and
@@ -10867,13 +11020,14 @@ class StarTrailPanel(QWidget):
         # Reverse frame order (comet-only): flips which end of each trail fades, so the
         # comet tails point the other way.
         self._reverse_chk = QCheckBox("Reverse order")
-        self._reverse_chk.setToolTip("Process the frames in reverse order, so the comet "
-                                     "tails point the other way.")
         _lpage = QWidget()
         _lh = QHBoxLayout(_lpage); _lh.setContentsMargins(0, 0, 0, 0); _lh.setSpacing(8)
         _lh.addWidget(self._len_label)
         _lh.addWidget(_fit_combo(self._len_cb))     # as wide as Short / Medium / Long, no wider
         _lh.addWidget(self._reverse_chk)
+        _lh.addWidget(_info_icon(
+            "Length is how much of the sequence each tail or fade covers: Short, Medium or Long. "
+            "Reverse order processes the frames backwards, so the comet tails point the other way."))
         _lh.addStretch(1)
 
         self._style_opts = QStackedWidget()
@@ -10905,17 +11059,6 @@ class StarTrailPanel(QWidget):
         # look), Strong 5. Radius 1 and 4 sat too close to their neighbours to tell apart.
         for label, v in (("Off", 0), ("Light", 2), ("Medium", 3), ("Strong", 5)):
             self._size_cb.addItem(label, v)
-        self._size_cb.setToolTip(
-            "Smooths and thickens the trails. Every frame is blurred a little\n"
-            "before stacking, so the dots of each trail join into one soft line.\n"
-            "Medium is a good start. Takes longer to render.\n"
-            "\n"
-            "When the stars jump far between frames, extra in-between frames\n"
-            "are made so the trails stay continuous. That takes noticeably longer.\n"
-            "\n"
-            "Where you painted a ground mask, the ground stays sharp, as in your\n"
-            "normal star trail. Without a mask, the ground goes soft too. The normal\n"
-            "star trail saved next to this one has the untouched ground.")
         # A plain note to the right of the dropdown, so nobody is surprised by the
         # wait (Bruce's wording, 2026-11-19). Always shown, even at Off, so it is
         # read before a size is picked.
@@ -10927,6 +11070,13 @@ class StarTrailPanel(QWidget):
         _fit_combo(self._size_cb)
         _sm.addWidget(self._size_cb)
         _sm.addWidget(self._smooth_note)
+        _sm.addWidget(_info_icon(
+            "Blurs every frame a little before stacking, so the dots of each trail join into one "
+            "soft, slightly wider line. Medium is a good start. It takes longer to render. When the "
+            "stars jump far between frames, extra in-between frames are made so the trails stay "
+            "continuous, which takes noticeably longer. Where you painted a ground mask, the ground "
+            "stays sharp, as in your normal star trail. Without a mask, the ground goes soft too. "
+            "The normal star trail saved next to this one has the untouched ground."))
         _sm.addStretch(1)
         # Named "Smooth & Thicken" on screen (Bruce, 2026-11-21): the blur also makes the
         # trails wider, which "Trail Smoothing" did not say. Internal names are unchanged.
@@ -10950,7 +11100,14 @@ class StarTrailPanel(QWidget):
         _bh.addWidget(self._bright_sl, 1)
         _bh.addWidget(QLabel("Lighter"))
         _bv.addLayout(_bh)
-        _bv.addWidget(self._bright_val)
+        _bvr = QHBoxLayout(); _bvr.setContentsMargins(0, 0, 0, 0); _bvr.setSpacing(6)
+        _bvr.addStretch(1)
+        _bvr.addWidget(self._bright_val)
+        _bvr.addWidget(_info_icon(
+            "Makes the finished star trail picture lighter or darker. Black and white stay where "
+            "they are, and the middle setting changes nothing."))
+        _bvr.addStretch(1)
+        _bv.addLayout(_bvr)
         _row("Brightness", _bw)
 
         # Output format. You may always go DOWN in quality from what the frames
@@ -10978,7 +11135,13 @@ class StarTrailPanel(QWidget):
         lay.addWidget(_group_heading("Cleanup and saving", "*will take longer to render"))
         self._hotpix_chk = QCheckBox("Remove hot pixels && colored specks *")
         self._hotpix_text = self._hotpix_chk.text()
-        lay.addWidget(self._hotpix_chk)
+        _hpr = QHBoxLayout(); _hpr.setContentsMargins(0, 0, 0, 0)
+        _hpr.addWidget(self._hotpix_chk)
+        _hpr.addWidget(_info_icon(
+            "Removes the tiny bright dots and colored specks a camera sensor leaves in long "
+            "exposures, from the star trail picture. It takes longer to render."))
+        _hpr.addStretch(1)
+        lay.addLayout(_hpr)
 
         # Gap Fill and Save frames to a folder (2026-12-17). INDEPENDENT of each other and of
         # Smooth & Thicken. Gap Fill: the star trail is stacked from copies of the frames with
@@ -10988,22 +11151,25 @@ class StarTrailPanel(QWidget):
         # the cleaned folder, which every "Open Cleaned Folder" button already opens.
         self._gapfill_text = "Gap Fill *"
         self._gapfill_chk = QCheckBox(self._gapfill_text)
-        self._gapfill_chk.setToolTip(
-            "Closes the gaps between the stars, so each star is a short dash instead of a\n"
-            "dot and the trails stack solid. The star trail is built from gap-filled copies\n"
-            "of your frames. Your own frames are not changed.")
         # On the Smooth & Thicken row, right of its note (the row had room to spare; Gap Fill
         # used to take a whole row of its own). Bruce, 2026-12-17: "wasted space".
-        _sm.insertSpacing(2, 24)
-        _sm.insertWidget(3, self._gapfill_chk)
+        _sm.insertSpacing(3, 24)
+        _sm.insertWidget(4, self._gapfill_chk)
+        _sm.insertWidget(5, _info_icon(
+            "Closes the gaps between the stars, so each star becomes a short dash instead of a dot "
+            "and the trails stack solid. The star trail is built from gap-filled copies of your "
+            "frames. Your own frames are not changed."))
         self._saveframes_chk = QCheckBox("Save frames to a folder")
-        self._saveframes_chk.setToolTip(
-            "Saves every frame in your Frame Range with your chosen style applied to each\n"
-            "one (Comet Mode, Fading Ends, Smooth and Brightness, and Gap Fill if ticked).\n"
-            "Stack them with Lighten in another program, like After Effects, to get your\n"
-            "star trail. If you pick no style, they are plain copies of your photos.\n"
-            "Thicken and hot-pixel removal apply to the star trail picture only.")
-        lay.addWidget(self._saveframes_chk)
+        _svr = QHBoxLayout(); _svr.setContentsMargins(0, 0, 0, 0)
+        _svr.addWidget(self._saveframes_chk)
+        _svr.addWidget(_info_icon(
+            "Saves every frame in your Frame Range with your chosen style applied to each one "
+            "(Comet Mode, Fading Ends, Smooth & Thicken, Brightness, and Gap Fill if ticked). Stack "
+            "them with Lighten in another program, like After Effects, to get your star trail. If "
+            "you pick no style, they are plain copies of your photos. Smooth & Thicken and hot-pixel "
+            "removal apply to the star trail picture only."))
+        _svr.addStretch(1)
+        lay.addLayout(_svr)
         # Under Save frames: what to save. Each frame, and/or the growing trail (accumulation:
         # picture N holds frames 1 to N stacked, like StarStax). Both ticked at first.
         self._frames_kinds_w = QWidget()
@@ -11015,10 +11181,10 @@ class StarTrailPanel(QWidget):
         # What should be an option is the growing trail image."
         self._accum_chk = QCheckBox("Growing trail (image sequence for a time-lapse)")
         self._accum_chk.setChecked(False)      # off to start (Bruce, 2026-12-17)
-        self._accum_chk.setToolTip(
-            "Saves a picture for each frame, showing the star trail growing.\n"
-            "Most people use these to create a time-lapse.")
         _fk.addWidget(self._accum_chk)
+        _fk.addWidget(_info_icon(
+            "Saves a picture for each frame, showing the star trail growing. Most people use these "
+            "to make a time-lapse."))
         _fk.addStretch(1)
         self._frames_kinds_w.setVisible(False)
         lay.addWidget(self._frames_kinds_w)
@@ -11134,11 +11300,7 @@ class StarTrailPanel(QWidget):
                 self._smooth_note.setText("Gap Fill already does this")
             else:
                 self._smooth_note.setText("Gap Fill was already applied while cleaning")
-            self._smooth_note.setToolTip(
-                "Smooth & Thicken joins the dots of each trail into one soft line. Gap Fill\n"
-                "already does that, so Smooth & Thicken is switched off while Gap Fill is used.")
         else:
-            self._smooth_note.setToolTip("")
             if self._smooth_prev_idx is not None:
                 self._size_cb.setCurrentIndex(self._smooth_prev_idx)
                 self._smooth_prev_idx = None
@@ -11315,9 +11477,6 @@ class StarTrailPanel(QWidget):
         if item is not None:
             f = item.flags()
             item.setFlags((f | Qt.ItemIsEnabled) if allow16 else (f & ~Qt.ItemIsEnabled))
-            item.setToolTip("" if allow16 else
-                            "These frames are 8-bit, so a 16-bit file would be far "
-                            "larger without holding any more detail.")
         # Default to the frames' own format, which is what this window has always
         # produced -- nobody who ignores this dropdown sees any change.
         if not getattr(self, "_fmt_touched", False):
@@ -11920,7 +12079,7 @@ class _VideoThumb(QWidget):
         self.setFixedSize(w, h)
         self._hover = False
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Play the before and after clip")
+        self.setAccessibleName("Play the before and after clip")
 
     def enterEvent(self, e):
         """Mouse over: brighten the play symbol."""
@@ -12278,7 +12437,7 @@ class CreatorWindow(QDialog):
             f"border-radius: 4px; border: none; }}"
             f"QPushButton:hover {{ background-color: {BRAND_QUIT_RED_HOVER}; }}"
         )
-        self._close_x.setToolTip("Close")
+        self._close_x.setAccessibleName("Close")
         self._close_x.clicked.connect(self.close)
         self._position_close_x()
 

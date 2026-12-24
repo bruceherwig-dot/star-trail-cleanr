@@ -45,6 +45,19 @@ def _star_frames(td, n=30, dtype=np.uint8, step=6, ground=False, width=220):
     return names
 
 
+
+def _info_texts(panel):
+    """All the circle-i explanations in a panel, as one-line strings."""
+    import star_trail_cleanr as S
+    return [" ".join(i._text.split()) for i in panel.findChildren(S.InfoIcon)]
+
+
+def _info_with(panel, needle):
+    hits = [x for x in _info_texts(panel) if needle in x]
+    assert hits, f"no circle-i explains: {needle}"
+    return hits[0]
+
+
 def test_a_dotted_trail_becomes_one_continuous_line():
     m = _msc()
     with tempfile.TemporaryDirectory() as td:
@@ -339,9 +352,10 @@ def test_the_options_explain_what_happens_to_the_ground():
         cv2.imwrite(str(d / f"IMG_{i}.jpg"), img)
         cv2.imwrite(str(cleaned / f"IMG_{i}.jpg"), img)
     p = S.StarTrailPanel(str(cleaned), "", original_folder=str(d))
-    for tip in (p._size_cb.toolTip(), p._mode_comet.toolTip(), p._mode_taper.toolTip()):
+    for needle in ("Blurs every frame", "Each star gets a fading tail", "The trails fade in at the start"):
+        tip = _info_with(p, needle)
         assert "ground" in tip and "normal star trail" in tip
-    assert "ground mask" in p._size_cb.toolTip(), "smoothing says it uses the mask where there is one"
+    assert "ground mask" in _info_with(p, "Blurs every frame"), "smoothing says it uses the mask where there is one"
 
 
 # ---- memory safeguard (2026-11-20) ---------------------------------------------------
@@ -457,15 +471,14 @@ def test_the_row_is_called_smooth_and_thicken_and_says_it_thickens():
     labels = [lab.text() for lab in p.findChildren(QLabel)]
     assert "Smooth & Thicken" in labels, "the row label"
     assert "Trail Smoothing" not in labels, "the old row label is gone"
-    assert "thickens" in p._size_cb.toolTip(), "the hover text says it thickens the trails"
+    assert "wider" in _info_with(p, "Blurs every frame"), "the circle-i says it thickens the trails"
     assert [p._size_cb.itemText(i) for i in range(p._size_cb.count())] == ["Off", "Light", "Medium", "Strong"]
     assert p._smooth_note.text() == "*", "the render-time note is unchanged"
 
 
-def test_the_hover_texts_are_short_lines_not_one_screen_wide_line():
-    """Qt does not wrap plain-text hover text, so one long line made a tooltip about
-    1,240 points wide on a 1,496 point screen (2026-11-21). Each line stays short, and
-    the facts the older tests look for are still there."""
+def test_the_explanations_are_click_only_flowing_text_with_their_facts():
+    """The app has no hover popups. Each explanation lives in a circle-i, is one flowing
+    paragraph (no hard line breaks), and keeps the facts the older tests look for."""
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
     import cv2
@@ -478,12 +491,16 @@ def test_the_hover_texts_are_short_lines_not_one_screen_wide_line():
         cv2.imwrite(str(d / f"IMG_{i}.jpg"), img)
         cv2.imwrite(str(cleaned / f"IMG_{i}.jpg"), img)
     p = S.StarTrailPanel(str(cleaned), "", original_folder=str(d))
-    for name, tip in (("smooth", p._size_cb.toolTip()), ("comet", p._mode_comet.toolTip()),
-                      ("fading", p._mode_taper.toolTip())):
-        longest = max(len(line) for line in tip.split("\n"))
-        assert longest <= 75, f"{name} hover text has a {longest} character line"
-        assert "ground" in tip and "normal star trail" in tip, f"{name} hover text lost its facts"
-    assert "thickens" in p._size_cb.toolTip() and "ground mask" in p._size_cb.toolTip()
+    for needle in ("Blurs every frame", "Each star gets a fading tail", "The trails fade in at the start"):
+        tip = _info_with(p, needle)
+        assert "ground" in tip and "normal star trail" in tip, f"{needle}: lost its facts"
+    smooth = _info_with(p, "Blurs every frame")
+    assert "wider" in smooth and "ground mask" in smooth
+    for icon in p.findChildren(S.InfoIcon):
+        assert "\n" not in icon._text.strip(), "no hard line breaks: the card wraps the text itself"
+    from PySide6.QtWidgets import QWidget
+    for w in p.findChildren(QWidget):
+        assert not w.toolTip(), f"{type(w).__name__} still has a hover popup"
 
 
 def test_the_label_column_is_wide_enough_for_the_longest_label_in_any_font():

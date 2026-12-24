@@ -221,5 +221,9 @@ def test_it_runs_whenever_the_folder_changes():
 def test_the_disabled_option_explains_itself():
     body = GUI[GUI.index("def _sync_format_options("):]
     body = body[:body.index("\n    def ", 10)]
-    assert "setToolTip" in body, (
+    assert "setToolTip" not in body, "the app has no hover popups any more"
+    # The reason lives in the circle-i beside the Output format dropdown.
+    src = GUI[GUI.index("self._format_combo.addItems("):]
+    src = src[:src.index("hp_row.addSpacing(12)")]
+    assert "_info_icon(" in src and "greyed out" in src, (
         "a greyed-out option with no reason given just looks broken")

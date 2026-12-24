@@ -101,11 +101,11 @@ def test_timelapse_has_headings_fitted_dropdowns_and_a_size_and_rate_row():
                t._blend_cb, t._fmt_cb):
         assert _fixed_h(cb), "a short dropdown must not stretch across the window"
     src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
-    assert '_pair_row("Size", self._size_cb, "Frame rate", self._fps_cb)' in src
-    assert '_pair_row("Quality", self._quality_cb, "Smoothing", self._blend_cb, self._blend_hint)' in src
-    tip = t._blend_hint.toolTip()
+    assert '_pair_row("Size", self._size_cb, "Frame rate", self._fps_cb, trailing=_info_icon(' in src
+    assert '_pair_row("Quality", self._quality_cb, "Smoothing", self._blend_cb, self._blend_hint,' in src
+    tip = t._blend_hint._text
     assert t._blend_hint.text() == "i" and "stretch each star" in " ".join(tip.split())
-    assert max(len(line) for line in tip.split("\n")) <= 46, "the tip wraps, it does not run off the window"
+    assert t._blend_hint.toolTip() == "", "the app has no hover popups any more"
     assert t._blend_cb.parent() is t._quality_cb.parent()
     # Judged against the Star Trail tab, which lives in the same window, not a Mac pixel count:
     # Windows draws every control a little wider (the 548 here failed the v3.19 Windows build).
