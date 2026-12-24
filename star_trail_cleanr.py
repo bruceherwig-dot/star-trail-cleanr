@@ -5247,6 +5247,7 @@ class MainWindow(QMainWindow):
             self._header_gpu.mousePressEvent = lambda e: self._open_settings_tab()
         else:
             self._header_gpu.setCursor(Qt.ArrowCursor)
+            self._header_gpu.setAccessibleDescription("")     # no longer clickable: clear the old hint
             self._header_gpu.mousePressEvent = lambda e: None
 
     def _open_settings_tab(self):
@@ -9432,10 +9433,13 @@ class InfoPopover(QWidget):
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self._label = QLabel(" ".join(str(text).split()))
         self._label.setWordWrap(True)
-        self._label.setFixedWidth(self._WIDTH - 2 * self._PAD)
+        _scr = QApplication.primaryScreen()
+        _room = (_scr.availableGeometry().width() - 8) if _scr else self._WIDTH
+        self._width = max(160, min(self._WIDTH, _room))     # never wider than the usable screen
+        self._label.setFixedWidth(self._width - 2 * self._PAD)
         self._label.setTextInteractionFlags(Qt.NoTextInteraction)
         self._label.setStyleSheet("background: transparent;")
-        self._arrow_x = self._WIDTH // 2
+        self._arrow_x = self._width // 2
         self._arrow_up = True
         lay = QVBoxLayout(self)
         self._lay = lay
@@ -9487,11 +9491,14 @@ class InfoPopover(QWidget):
         area = scr.availableGeometry()
         below = icon.mapToGlobal(QPoint(icon.rect().center().x(), icon.rect().bottom()))
         above = icon.mapToGlobal(QPoint(icon.rect().center().x(), icon.rect().top()))
-        self._arrow_up = below.y() + 4 + self.height() <= area.bottom()
+        room_below = area.bottom() - below.y()
+        room_above = above.y() - area.top()
+        self._arrow_up = (self.height() + 6 <= room_below) or (room_below >= room_above)
         self._set_margins(); self.adjustSize()
         x = c.x() - self.width() // 2
         x = min(max(area.left() + 4, x), area.right() - self.width() - 4)
         y = below.y() + 2 if self._arrow_up else above.y() - self.height() - 2
+        y = min(max(area.top() + 4, y), max(area.top() + 4, area.bottom() - self.height() - 4))
         self._arrow_x = c.x() - x
         self.move(x, y)
         self.show()
@@ -9500,7 +9507,8 @@ class InfoPopover(QWidget):
 class InfoIcon(QLabel):
     """A small blue circled "i". Clicking it (or pressing Space or Return while it has focus)
     opens an InfoPopover with the text; clicking it again closes it. Hovering does nothing."""
-    _last_closed = 0.0
+    _last_closed = 0.0          # when a card last closed ...
+    _last_closed_by = None      # ... and which icon opened it
 
     def __init__(self, text):
         super().__init__("i")
@@ -9517,16 +9525,22 @@ class InfoIcon(QLabel):
     def _open(self):
         import time
         # The click that closes an open card lands on this "i" first; it must not reopen it.
-        if time.monotonic() - InfoIcon._last_closed < 0.25:
+        # Only THIS icon is held back: another icon opens its card straight away.
+        if InfoIcon._last_closed_by is self and time.monotonic() - InfoIcon._last_closed < 0.25:
             return
         self._pop = InfoPopover(self._text, self.window())
-        self._pop.destroyed.connect(self._card_closed)
+        self._pop.destroyed.connect(lambda *_: InfoIcon._card_closed(self))
         self._pop.show_for(self)
 
     @staticmethod
-    def _card_closed(*_):
+    def _card_closed(icon):
         import time
         InfoIcon._last_closed = time.monotonic()
+        InfoIcon._last_closed_by = icon
+        try:
+            icon._pop = None
+        except RuntimeError:
+            pass
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
