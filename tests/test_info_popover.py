@@ -229,7 +229,6 @@ def test_the_star_trail_tab_has_a_circle_i_on_each_real_question_and_no_hover_te
                    "Length is how much",                   # Length and Reverse order
                    "Blurs every frame",                    # Smooth & Thicken
                    "Closes the gaps",                      # Gap Fill
-                   "Makes the finished star trail picture lighter or darker",   # Brightness
                    "Removes the tiny bright dots",         # hot pixels
                    "Saves every frame in your Frame Range",   # Save frames
                    "Saves a picture for each frame"):      # Growing trail

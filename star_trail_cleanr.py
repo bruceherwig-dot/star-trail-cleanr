@@ -9559,16 +9559,37 @@ class InfoIcon(QLabel):
     _last_closed_by = None      # ... and which icon opened it
 
     def __init__(self, text):
-        super().__init__("i")
+        super().__init__("")
         self._text = text
         self._pop = None
-        self.setFixedSize(20, 20)
-        self.setAlignment(Qt.AlignCenter)
-        self.setStyleSheet(f"background: {BRAND_TAB_ACTIVE_BG}; color: white; border-radius: 10px; "
-                           "font-weight: bold; font-style: italic;")
+        self.setFixedSize(17, 17)
+        # Quiet look (Bruce, 2026-12-25: a solid blue dot beside every line "looks like chickenpox"),
+        # and drawn as shapes (ring, dot, stem with a foot) rather than typed text, so it looks the
+        # same on every system and matches Apple's upright "i" with a foot (see paintEvent).
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName("More information")
+
+    def paintEvent(self, e):
+        from PySide6.QtGui import QPen, QColor
+        from PySide6.QtCore import QRectF
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        ring = QColor("#9db2c9")
+        ink = QColor("#6f8aa8")
+        p.setPen(QPen(ring, 1.5))
+        p.setBrush(Qt.NoBrush)
+        p.drawEllipse(QRectF(1.0, 1.0, 15.0, 15.0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(ink)
+        p.drawEllipse(QRectF(7.55, 3.9, 1.9, 1.9))          # the dot
+        p.drawRoundedRect(QRectF(7.6, 7.0, 1.8, 5.6), 0.6, 0.6)   # the stem
+        p.drawRoundedRect(QRectF(6.2, 11.7, 4.6, 1.3), 0.5, 0.5)  # the foot
+        if self.hasFocus():
+            p.setPen(QPen(QColor("#4a90d9"), 1.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QRectF(0.5, 0.5, 16.0, 16.0))
+        p.end()
 
     def _open(self):
         import time
@@ -11171,10 +11192,7 @@ class StarTrailPanel(QWidget):
         _bv.addLayout(_bh)
         _bvr = QHBoxLayout(); _bvr.setContentsMargins(0, 0, 0, 0); _bvr.setSpacing(6)
         _bvr.addStretch(1)
-        _bvr.addWidget(self._bright_val)
-        _bvr.addWidget(_info_icon(
-            "Makes the finished star trail picture lighter or darker. Black and white stay where "
-            "they are, and the middle setting changes nothing."))
+        _bvr.addWidget(self._bright_val)      # no circle-i: Darker / No change / Lighter says it
         _bvr.addStretch(1)
         _bv.addLayout(_bvr)
         _row("Brightness", _bw)
