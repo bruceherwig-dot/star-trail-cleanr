@@ -3561,6 +3561,7 @@ class MainWindow(QMainWindow):
         saved_geo = SETTINGS.value("window_geometry")
         if saved_geo:
             self.restoreGeometry(saved_geo)
+            self._open_at_least_comfortably_wide()
         else:
             # First-time launch: open at the natural content height so all
             # six steps AND the TURBO / DEEP CLEAN buttons are visible without
@@ -3644,6 +3645,27 @@ class MainWindow(QMainWindow):
         self._start_model_update_check()
         self._start_nvidia_detect()
 
+    COMFORTABLE_WIDTH = 1100
+
+    def _open_at_least_comfortably_wide(self):
+        """Open at least 1100 wide (Bruce, 2026-12-24: "Go wider"). A saved window as narrow as 720
+        wraps the page text onto extra lines, cuts the words off the two blue results buttons and
+        makes the page about 190 points taller. Wider is only a starting size: the window can still
+        be dragged narrower, down to 720, during a session. Never wider than the usable screen."""
+        if self.isMaximized() or self.isFullScreen():
+            return
+        screen = QApplication.primaryScreen()
+        area = screen.availableGeometry() if screen else None
+        want = self.COMFORTABLE_WIDTH
+        if area is not None:
+            want = min(want, area.width())
+        if self.width() >= want:
+            return
+        x = self.x()
+        if area is not None:
+            x = min(max(area.left(), x), area.right() - want + 1)
+        self.setGeometry(x, self.y(), want, self.height())
+
     def showEvent(self, event):
         """First show: defer one tick to let the layout settle, then lock
         the window's minimum height to whatever the Setup page's actual
@@ -3700,27 +3722,49 @@ class MainWindow(QMainWindow):
             return
         QTimer.singleShot(0, lambda: self._lock_min_height(grow_only=True))
 
-    def _lock_min_height(self, grow_only=False):
-        """Set the window's minimum vertical size to the Setup tab's
-        natural content height so Setup never clips below the Clean
-        button. Maximum is intentionally unbounded so users can maximize
-        the window on Windows (where the previous min==max lock left
-        empty desktop below the app) or resize larger if they want.
-        Run's right panel may show extra space at the bottom when the
-        window is taller than Setup's natural height — accepted
-        trade-off vs the maximize-doesn't-fill bug Warren reported."""
+    def _setup_natural_height(self):
+        """How tall the Setup page really needs to be at its CURRENT width. Labels wrap in a narrow
+        window, so the same page is taller at 720 wide than at 1100 (about 930 against 770 points).
+        sizeHint ignores width, so it asked for the same height at every width: too short when
+        narrow (the TURBO and DEEP CLEAN buttons were cut off), too tall when wide. The layout's
+        own height-for-width answers it; sizeHint is only the fallback."""
+        page = self._setup_inner
+        natural = page.sizeHint().height()
+        lay = page.layout()
+        if lay is not None and page.width() > 0 and lay.hasHeightForWidth():
+            hfw = lay.heightForWidth(page.width())
+            if hfw > 0:
+                natural = hfw
+        return natural
+
+    def _lock_min_height(self, grow_only=False, _second_pass=False):
+        """Open the window exactly as tall as the Setup page needs at its current width, up to the
+        usable height of the screen it is on (not 90% of it: that cut the buttons off). The
+        MINIMUM height stays capped at 90% of the screen as before, so a smaller window can still
+        be dragged and scrolls. Maximum is intentionally unbounded so users can maximize the
+        window on Windows. Run once more shortly after a resize, because a scroll bar appearing
+        narrows the page and wraps more lines."""
         if not hasattr(self, "_setup_inner") or self._setup_inner is None:
             return
-        setup_natural = self._setup_inner.sizeHint().height()
         chrome = self.height() - self._stack.height()
-        target = setup_natural + chrome
-        screen = QApplication.primaryScreen()
+        target = self._setup_natural_height() + chrome
+        screen = self.screen() or QApplication.primaryScreen()
+        open_target = min_target = target
         if screen:
-            target = min(target, int(screen.availableGeometry().height() * 0.9))
-        target = max(target, 600)
-        self.setMinimumHeight(target)
-        if (self.height() < target) if grow_only else (self.height() != target):
-            self.resize(self.width(), target)
+            avail = screen.availableGeometry().height()
+            frame_extra = max(0, self.frameGeometry().height() - self.geometry().height())
+            usable = avail - frame_extra - 4          # title bar and borders count against the screen
+            open_target = min(target, usable)
+            min_target = min(target, int(avail * 0.9))
+        open_target = max(open_target, min(600, open_target))
+        min_target = max(min_target, min(600, min_target))
+        self.setMinimumHeight(min_target)
+        resized = False
+        if (self.height() < open_target) if grow_only else (self.height() != open_target):
+            self.resize(self.width(), open_target)
+            resized = True
+        if resized and not _second_pass:
+            QTimer.singleShot(60, lambda: self._lock_min_height(grow_only=True, _second_pass=True))
 
     # ── FAQ tab ──────────────────────────────────────────────────────────────
 

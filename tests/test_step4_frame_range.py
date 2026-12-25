@@ -270,6 +270,7 @@ def test_window_grows_when_the_frame_range_row_appears():
     real_screen = S.QApplication.primaryScreen
     S.QApplication.primaryScreen = staticmethod(lambda: _Tall())
     w = S.MainWindow()
+    w.screen = lambda: _Tall()                       # the window now asks ITS OWN screen first
     try:
         w.show()
         t = time.time()
