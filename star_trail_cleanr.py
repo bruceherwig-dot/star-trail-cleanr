@@ -5488,7 +5488,10 @@ class MainWindow(QMainWindow):
         self._frame_limit.lineEdit().setPlaceholderText("All Frames")
         self._frame_limit.lineEdit().setValidator(QIntValidator(1, 999999))
         self._frame_limit.setFixedWidth(160)
-        layout.addWidget(self._frame_limit)
+        _limit_row = QHBoxLayout()            # the pulldown and the Frame Range bar share one row
+        _limit_row.setContentsMargins(0, 0, 0, 0)
+        _limit_row.setSpacing(14)
+        _limit_row.addWidget(self._frame_limit, 0)
 
         # Frame Range: leave out frames at the start and/or end of the sequence
         # (a stray test shot, a twilight lead-in), the same two-grip bar as the Star
@@ -5506,7 +5509,8 @@ class MainWindow(QMainWindow):
         self._step4_range.changed.connect(lambda _s, _e: self._on_step4_range_changed())
         self._step4_busy = False          # True while we move the bar/dropdown ourselves
         self._step4_prev = (0, 0)         # the bar's (start, end) before the last move
-        layout.addWidget(self._step4_row)
+        _limit_row.addWidget(self._step4_row, 1)
+        layout.addLayout(_limit_row)
         self._step4_names = QLabel("")
         self._step4_names.setStyleSheet(f"font-size: 14px; color: {MUTED_TEXT};")
         self._step4_names.setWordWrap(True)
@@ -10645,7 +10649,14 @@ class FrameRangeRow(QWidget):
         r.setContentsMargins(0, 0, 0, 0)
         r.setVerticalSpacing(2)
         r.setHorizontalSpacing(8)
-        r.addWidget(lab, 0, 0)
+        self._label = lab
+        if skip_words:
+            # Main page: no "Frame Range" label. The bar sits on the same row as the "How many
+            # frames" pulldown and "Skip first / Skip last" say what it does (Bruce, 2026-12-25).
+            lab.setParent(self)
+            lab.hide()
+        else:
+            r.addWidget(lab, 0, 0)
         self._count = None
         if self._skip_words:
             # Step 4 (main window, plenty of width): "Skip first" and "Skip last" beside

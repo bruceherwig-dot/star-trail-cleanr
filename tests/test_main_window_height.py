@@ -116,3 +116,27 @@ def test_a_saved_narrow_window_opens_comfortably_wide_but_a_wide_one_is_left_alo
     finally:
         S.QApplication.primaryScreen = real
         qt_offscreen.join_qt_threads(w, app)
+
+
+def test_main_page_has_no_frame_range_label_and_the_bar_shares_the_pulldown_row():
+    import qt_offscreen
+    from PySide6.QtWidgets import QLabel
+    app, S, w = _window()
+    try:
+        w.resize(1100, 900)
+        w.show()
+        _settle(app, 0.3)
+        w._step4_row.show()
+        _settle(app, 0.3)
+        labs = [l for l in w._step4_row.findChildren(QLabel) if l.text() == "Frame Range"]
+        assert labs and all(not l.isVisible() for l in labs), "no Frame Range label on the main page"
+        combo, row = w._frame_limit, w._step4_row
+        assert abs(combo.geometry().center().y() - row.geometry().center().y()) <= 14, "same row"
+        assert row.geometry().left() > combo.geometry().right(), "the bar sits to the right of the pulldown"
+        tab = S.FrameRangeRow(100, 10, 3)                      # the tabs keep their label
+        tl = [l for l in tab.findChildren(QLabel) if l.text() == "Frame Range"]
+        assert tl and tl[0].parent() is tab
+        combo.hide(); row.hide()
+        _settle(app, 0.2)
+    finally:
+        qt_offscreen.join_qt_threads(w, app)
