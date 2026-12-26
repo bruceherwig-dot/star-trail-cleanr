@@ -451,7 +451,7 @@ BRAND_TAB_ACTIVE_FG   = "white"
 BRAND_TAB_HOVER_BG    = "#1d3a66"
 BRAND_HEADING_BLUE    = "#1a6fc4"   # FAQ/About <h2>, detail label, stats border
 BRAND_HEADING_HOVER   = "#1580e0"
-TURBO_ORANGE         = "#D95F00"   # the TURBO! button on the Main page (Bruce chose orange, 2026-12-23)
+TURBO_ORANGE         = "#D95F00"   # the TURBO button on the Main page (Bruce chose orange, 2026-12-23)
 TURBO_ORANGE_HOVER   = "#B84F00"
 BRAND_RUN_GREEN       = "#2a7a2a"
 BRAND_RUN_GREEN_HOVER = "#339933"
@@ -3837,7 +3837,7 @@ class MainWindow(QMainWindow):
         <li><b>Save Your Cleaned Photos.</b> Choose where your cleaned frames go
         (the default is a 'cleaned' folder inside your originals), plus the output
         format. If you pick JPG, you also choose the JPG quality.</li>
-        <li><b>Clean My Stars.</b> Pick TURBO! for a quickly cleaned star trail
+        <li><b>Clean My Stars.</b> Pick TURBO for a quickly cleaned star trail
         picture, or DEEP CLEAN for the full clean.</li>
         <li><b>Star Trail &amp; Timelapse.</b> Build your star trail or timelapse right
         in the app, or load the cleaned frames into your favorite stacker
@@ -4086,7 +4086,6 @@ class MainWindow(QMainWindow):
         # never crashes on the references in _start_clean.
         self._dev_model_combo = None
         self._red_map_chk = None
-        self._reverse_chk = None
         if _DEV_SWITCHER_ENABLED:
             layout.addSpacing(SECTION_GAP_PX)
             layout.addWidget(make_section_heading("Developer tools (dev)"))
@@ -4136,18 +4135,6 @@ class MainWindow(QMainWindow):
             red_row.addStretch()
             layout.addSpacing(4)
             layout.addLayout(red_row)
-
-            # Reverse Star Trail: TURBO also saves one frame with every trail it found.
-            rev_row = QHBoxLayout()
-            rev_row.setContentsMargins(16, 0, 0, 0)
-            self._reverse_chk = QCheckBox("Make the Reverse Star Trail")
-            self._reverse_chk.setStyleSheet(self._red_map_chk.styleSheet())
-            self._reverse_chk.setChecked(SETTINGS.value("reverse_trail_enabled", False, type=bool))
-            self._reverse_chk.toggled.connect(lambda v: SETTINGS.setValue("reverse_trail_enabled", v))
-            rev_row.addWidget(self._reverse_chk)
-            rev_row.addStretch()
-            layout.addSpacing(4)
-            layout.addLayout(rev_row)
 
             # (Trail look controls — thickness + comet mode — moved to the
             # post-run Star Trail window, applied on demand there.)
@@ -5783,7 +5770,7 @@ class MainWindow(QMainWindow):
         mode_row = QHBoxLayout()
         mode_row.setSpacing(16)
 
-        self._fast_btn = QPushButton("TURBO!")
+        self._fast_btn = QPushButton("TURBO")
         self._fast_btn.setFixedHeight(50)
         self._fast_btn_css = (
             f"QPushButton {{ background-color: {TURBO_ORANGE}; color: white; font-size: 26px; "
@@ -5794,7 +5781,7 @@ class MainWindow(QMainWindow):
         self._fast_btn.setStyleSheet(self._fast_btn_css)
         self._fast_btn.clicked.connect(self._run_fast_preview)
         mode_row.addLayout(_mode_column(
-            self._fast_btn, "Quick cleaned star trail picture. Doesn't save frames."), 2)
+            self._fast_btn, "Quick cleaned star trail picture, plus a reverse star trail."), 2)
 
         self._run_btn = QPushButton("DEEP CLEAN")
         self._run_btn.setFixedHeight(50)
@@ -9127,9 +9114,7 @@ class MainWindow(QMainWindow):
             f"font-weight: bold; border-radius: 6px; border: none; }}"
             f"QPushButton:hover {{ background-color: {BRAND_QUIT_RED_HOVER}; }}")
         self._fast_btn.setText(f"Stop (0 of {len(sel)})")
-        reverse_chk = getattr(self, "_reverse_chk", None)    # developer tool: None in the built app
-        reverse_as = (os.path.join(self._fast_tmp_dir, "REVERSE.jpg")
-                      if reverse_chk is not None and reverse_chk.isChecked() else "")
+        reverse_as = os.path.join(self._fast_tmp_dir, "REVERSE.jpg")   # every TURBO run makes one
         th = FastPreviewThread(manifest, folder, output, save_as, self, reverse_as=reverse_as)
         th.progress.connect(self._on_fast_progress)
         th.done.connect(self._on_fast_done)
@@ -9150,7 +9135,7 @@ class MainWindow(QMainWindow):
 
     def _fast_finish_ui(self):
         """Put the setup page back after TURBO ends (finished, stopped or failed)."""
-        self._fast_btn.setText("TURBO!")
+        self._fast_btn.setText("TURBO")
         self._fast_btn.setStyleSheet(self._fast_btn_css)
         self._fast_btn.setEnabled(True)
         self._run_btn.setEnabled(True)

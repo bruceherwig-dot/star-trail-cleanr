@@ -164,7 +164,7 @@ def test_turbo_can_be_stopped_and_leaves_nothing_behind():
     saved = {k: S.SETTINGS.value(k) for k in keys}
     w = S.MainWindow()
     try:
-        assert w._run_btn.text() == "DEEP CLEAN" and w._fast_btn.text() == "TURBO!"
+        assert w._run_btn.text() == "DEEP CLEAN" and w._fast_btn.text() == "TURBO"
         w._folder_input.setText(str(d))
         w._update_frame_count()
         t = time.time()
@@ -179,7 +179,7 @@ def test_turbo_can_be_stopped_and_leaves_nothing_behind():
         assert w._fast_btn.text().startswith("Stop"), w._fast_btn.text()
         assert not w._run_btn.isEnabled(), "DEEP CLEAN must be off while TURBO runs"
         w._fast_btn.click()                                   # Stop
-        assert w._fast_btn.text() == "TURBO!" and w._fast_btn.isEnabled() and w._run_btn.isEnabled()
+        assert w._fast_btn.text() == "TURBO" and w._fast_btn.isEnabled() and w._run_btn.isEnabled()
         assert "stopped" in w._error_label.text().lower()
         assert not w._fast_thread.isRunning()
         assert not list(out.rglob("STC_fast_preview*.jpg")), "stopping must save nothing"

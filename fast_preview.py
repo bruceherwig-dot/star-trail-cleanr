@@ -951,8 +951,15 @@ def main(argv=None):
             raise IOError("could not write the picture")
         os.replace(part, out)       # the real name only ever holds a complete picture
         if reverse is not None:
-            if not robust_imwrite(args.reverse_as, reverse["picture"], [c.IMWRITE_JPEG_QUALITY, 95]):
-                raise IOError("could not write the reverse star trail")
+            # The extra picture must never cost anyone their TURBO picture. It is written under
+            # another name first, so the app never publishes half a file.
+            extra = os.path.splitext(args.reverse_as)[0] + ".part.jpg"
+            try:
+                if not robust_imwrite(extra, reverse["picture"], [c.IMWRITE_JPEG_QUALITY, 95]):
+                    raise IOError("could not write the file")
+                os.replace(extra, args.reverse_as)
+            except Exception as e:
+                print(f"turbo.reverse: the reverse star trail was not saved: {e}", flush=True)
         print(f"FASTPREVIEW_TIME {time.perf_counter() - start:.1f}", flush=True)
         print(f"FASTPREVIEW_DONE {out}", flush=True)
         return 0

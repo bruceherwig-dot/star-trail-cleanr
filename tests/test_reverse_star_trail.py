@@ -71,8 +71,17 @@ def test_saving_turbo_saves_the_reverse_beside_it():
             qt_offscreen.join_qt_threads(w, app)
 
 
-def test_the_box_is_a_developer_tool_and_off_by_default():
+def test_every_turbo_run_makes_one_with_no_setting():
     app = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
-    assert 'QCheckBox("Make the Reverse Star Trail")' in app
-    assert 'SETTINGS.value("reverse_trail_enabled", False, type=bool)' in app
-    assert app.index("if _DEV_SWITCHER_ENABLED:\n            layout.addSpacing") < app.index("Make the Reverse Star Trail")
+    assert 'reverse_as = os.path.join(self._fast_tmp_dir, "REVERSE.jpg")' in app
+    assert "Make the Reverse Star Trail" not in app and "reverse_trail_enabled" not in app
+
+
+def test_16_bit_frames_give_an_8_bit_picture():
+    import fast_preview as fp
+    with tempfile.TemporaryDirectory() as tmp:
+        paths, line = _night(Path(tmp), n=11, depth=16)
+        reverse = {}
+        fp.fast_stack([str(p) for p in paths], link_frames=True, reverse=reverse)
+        assert reverse["picture"].dtype == np.uint8
+        assert np.median(reverse["picture"][line[:, 0], line[:, 1]]) > 170
