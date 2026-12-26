@@ -11072,21 +11072,24 @@ class StarTrailPanel(QWidget):
         # its full words; the window's narrowest size grows to fit them rather than
         # cut "Normal (Lighten)" to "Normal (Ligh" (Bruce, 2026-12-13; see
         # CreatorWindow.showEvent).
-        _rb = QHBoxLayout(); _rb.setContentsMargins(0, 0, 0, 0); _rb.setSpacing(12)
+        _rb = QHBoxLayout(); _rb.setContentsMargins(0, 0, 0, 0); _rb.setSpacing(26)
         # One circle-i after EACH style, each explaining only its own (Bruce, 2026-12-24: a single i
-        # after Fading Ends looked as if it belonged to Fading Ends alone).
-        _rb.addWidget(self._mode_normal)
-        _rb.addWidget(_info_icon("The usual star trail: every star leaves a line."))
-        _rb.addWidget(self._mode_comet)
-        _rb.addWidget(_info_icon(
+        # after Fading Ends looked as if it belonged to Fading Ends alone). Each style and its i form
+        # a tight pair, with a wide gap between pairs, so the i clearly belongs to the name on its
+        # left (Bruce, 2026-12-25: "proximity should be clear").
+        def _pair(radio, icon):
+            box = QHBoxLayout(); box.setContentsMargins(0, 0, 0, 0); box.setSpacing(2)
+            box.addWidget(radio); box.addWidget(icon)
+            return box
+        _rb.addLayout(_pair(self._mode_normal, _info_icon("The usual star trail: every star leaves a line.")))
+        _rb.addLayout(_pair(self._mode_comet, _info_icon(
             "Each star gets a fading tail. Anything that moves on the ground leaves a tail too. "
             "The normal star trail saved next to the result has the untouched ground, for "
-            "replacing it."))
-        _rb.addWidget(self._mode_taper)
-        _rb.addWidget(_info_icon(
+            "replacing it.")))
+        _rb.addLayout(_pair(self._mode_taper, _info_icon(
             "The trails fade in at the start and fade out at the end. Anything that moves on the "
             "ground fades too. The normal star trail saved next to the result has the untouched "
-            "ground, for replacing it."))
+            "ground, for replacing it.")))
         _rb.addStretch(1)
         _mv.addLayout(_rb)
         _too_short = 0 < getattr(self, "_seq_used", 0) < _msc.TAPER_MIN_SEQUENCE if _total else False
