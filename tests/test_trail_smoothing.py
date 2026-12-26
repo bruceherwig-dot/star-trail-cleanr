@@ -352,9 +352,10 @@ def test_the_options_explain_what_happens_to_the_ground():
         cv2.imwrite(str(d / f"IMG_{i}.jpg"), img)
         cv2.imwrite(str(cleaned / f"IMG_{i}.jpg"), img)
     p = S.StarTrailPanel(str(cleaned), "", original_folder=str(d))
-    for needle in ("Blurs every frame", "Each star gets a fading tail", "The trails fade in at the start"):
-        tip = _info_with(p, needle)
-        assert "ground" in tip and "normal star trail" in tip
+    # Comet Mode and Fading Ends no longer talk about the ground (Bruce, 2026-12-26); only smoothing does.
+    assert "normal star trail" in _info_with(p, "Blurs every frame")
+    assert "Smooth & Thicken" in _info_with(p, "Each trail fades in at its start"), "Fading Ends says it sets Smooth & Thicken"
+    _info_with(p, "Each star leaves a trail that is brightest")
     assert "ground mask" in _info_with(p, "Blurs every frame"), "smoothing says it uses the mask where there is one"
 
 
@@ -491,9 +492,9 @@ def test_the_explanations_are_click_only_flowing_text_with_their_facts():
         cv2.imwrite(str(d / f"IMG_{i}.jpg"), img)
         cv2.imwrite(str(cleaned / f"IMG_{i}.jpg"), img)
     p = S.StarTrailPanel(str(cleaned), "", original_folder=str(d))
-    for needle in ("Blurs every frame", "Each star gets a fading tail", "The trails fade in at the start"):
-        tip = _info_with(p, needle)
-        assert "ground" in tip and "normal star trail" in tip, f"{needle}: lost its facts"
+    assert "normal star trail" in _info_with(p, "Blurs every frame"), "lost its facts"
+    assert "Smooth & Thicken" in _info_with(p, "Each trail fades in at its start"), "Fading Ends lost its facts"
+    _info_with(p, "Each star leaves a trail that is brightest")
     smooth = _info_with(p, "Blurs every frame")
     assert "wider" in smooth and "ground mask" in smooth
     for icon in p.findChildren(S.InfoIcon):

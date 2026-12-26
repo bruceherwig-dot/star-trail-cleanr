@@ -224,8 +224,8 @@ def test_the_star_trail_tab_has_a_circle_i_on_each_real_question_and_no_hover_te
     texts = [" ".join(i._text.split()) for i in p.findChildren(S.InfoIcon)]
     for needle in ("Cleaned frames are the photos",       # Source and Format
                    "The usual star trail",                 # Star Trail Style: Normal
-                   "Each star gets a fading tail",         # Comet Mode
-                   "The trails fade in at the start",      # Fading Ends
+                   "Each star leaves a trail that is brightest",         # Comet Mode
+                   "Each trail fades in at its start",      # Fading Ends
                    "Length is how much",                   # Length and Reverse order
                    "Blurs every frame",                    # Smooth & Thicken
                    "Closes the gaps",                      # Gap Fill

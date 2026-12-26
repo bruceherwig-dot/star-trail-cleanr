@@ -356,6 +356,16 @@ def _publish_file(src, dest):
         raise
 
 
+def _reverse_name(turbo_path):
+    """Where the Reverse Star Trail goes: beside the TURBO picture with _REVERSE on the end,
+    numbered if that file is already there, so nothing is ever overwritten."""
+    stem = os.path.splitext(turbo_path)[0]
+    path, number = stem + "_REVERSE.jpg", 2
+    while os.path.exists(path):
+        path, number = f"{stem}_REVERSE_{number}.jpg", number + 1
+    return path
+
+
 def _reveal_file_in_file_manager(path):
     """Show a FILE in the OS file manager with the file itself selected. Mac: Finder's
     reveal (open -R). Windows: Explorer's /select. Linux has no standard way to select a
@@ -3407,13 +3417,15 @@ class FastPreviewThread(QThread):
     done = Signal(str, str)       # (picture path, seconds taken)
     failed = Signal(str)          # (plain-English reason)
 
-    def __init__(self, manifest, folder, output, save_as="", parent=None):
+    def __init__(self, manifest, folder, output, save_as="", parent=None, reverse_as=""):
         """Remember the frame list file, the photo folder, the output folder and the exact
         file the picture is to be saved as."""
         super().__init__(parent)
         self._args = ["--manifest", manifest, "--folder", folder, "--output", output]
         if save_as:
             self._args += ["--save-as", save_as]
+        if reverse_as:
+            self._args += ["--reverse-as", reverse_as]
         self._proc = None
         self._stopped = False
 
@@ -4074,6 +4086,7 @@ class MainWindow(QMainWindow):
         # never crashes on the references in _start_clean.
         self._dev_model_combo = None
         self._red_map_chk = None
+        self._reverse_chk = None
         if _DEV_SWITCHER_ENABLED:
             layout.addSpacing(SECTION_GAP_PX)
             layout.addWidget(make_section_heading("Developer tools (dev)"))
@@ -4123,6 +4136,18 @@ class MainWindow(QMainWindow):
             red_row.addStretch()
             layout.addSpacing(4)
             layout.addLayout(red_row)
+
+            # Reverse Star Trail: TURBO also saves one frame with every trail it found.
+            rev_row = QHBoxLayout()
+            rev_row.setContentsMargins(16, 0, 0, 0)
+            self._reverse_chk = QCheckBox("Make the Reverse Star Trail")
+            self._reverse_chk.setStyleSheet(self._red_map_chk.styleSheet())
+            self._reverse_chk.setChecked(SETTINGS.value("reverse_trail_enabled", False, type=bool))
+            self._reverse_chk.toggled.connect(lambda v: SETTINGS.setValue("reverse_trail_enabled", v))
+            rev_row.addWidget(self._reverse_chk)
+            rev_row.addStretch()
+            layout.addSpacing(4)
+            layout.addLayout(rev_row)
 
             # (Trail look controls — thickness + comet mode — moved to the
             # post-run Star Trail window, applied on demand there.)
@@ -9102,7 +9127,10 @@ class MainWindow(QMainWindow):
             f"font-weight: bold; border-radius: 6px; border: none; }}"
             f"QPushButton:hover {{ background-color: {BRAND_QUIT_RED_HOVER}; }}")
         self._fast_btn.setText(f"Stop (0 of {len(sel)})")
-        th = FastPreviewThread(manifest, folder, output, save_as, self)
+        reverse_chk = getattr(self, "_reverse_chk", None)    # developer tool: None in the built app
+        reverse_as = (os.path.join(self._fast_tmp_dir, "REVERSE.jpg")
+                      if reverse_chk is not None and reverse_chk.isChecked() else "")
+        th = FastPreviewThread(manifest, folder, output, save_as, self, reverse_as=reverse_as)
         th.progress.connect(self._on_fast_progress)
         th.done.connect(self._on_fast_done)
         th.failed.connect(self._on_fast_failed)
@@ -9181,6 +9209,16 @@ class MainWindow(QMainWindow):
             self._fast_drop_tmp()
             self._error_label.setText("TURBO picture discarded. Nothing was saved.")
             return
+        self._fast_reverse_saved = ""
+        waiting = os.path.join(os.path.dirname(tmp_path), "REVERSE.jpg")
+        if os.path.exists(waiting):
+            try:
+                where = _reverse_name(dest)
+                _publish_file(waiting, where)
+                self._fast_reverse_saved = where
+            except Exception as e:
+                QMessageBox.warning(self, "Could not save the Reverse Star Trail",
+                                    f"{e}\n\nYour TURBO picture was saved.")
         self._fast_drop_tmp()
         self._show_fast_done_dialog(dest, seconds)
 
@@ -9219,7 +9257,8 @@ class MainWindow(QMainWindow):
             t.setAlignment(Qt.AlignCenter)
             t.setStyleSheet(f"color: {CARD_TEXT}; font-size: 17px; background: transparent;")
             v.addWidget(t)
-        where = QLabel(f"Saved to: {path}")
+        reverse = getattr(self, "_fast_reverse_saved", "")
+        where = QLabel(f"Saved to: {path}" + (f"\nReverse Star Trail: {reverse}" if reverse else ""))
         where.setWordWrap(True)
         where.setAlignment(Qt.AlignCenter)
         where.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -11083,13 +11122,10 @@ class StarTrailPanel(QWidget):
             return box
         _rb.addLayout(_pair(self._mode_normal, _info_icon("The usual star trail: every star leaves a line.")))
         _rb.addLayout(_pair(self._mode_comet, _info_icon(
-            "Each star gets a fading tail. Anything that moves on the ground leaves a tail too. "
-            "The normal star trail saved next to the result has the untouched ground, for "
-            "replacing it.")))
+            "Each star leaves a trail that is brightest at the star and fades out behind it.")))
         _rb.addLayout(_pair(self._mode_taper, _info_icon(
-            "The trails fade in at the start and fade out at the end. Anything that moves on the "
-            "ground fades too. The normal star trail saved next to the result has the untouched "
-            "ground, for replacing it.")))
+            "Each trail fades in at its start and fades out at its end. This also sets the Smooth & "
+            "Thicken option. The default is Medium.")))
         _rb.addStretch(1)
         _mv.addLayout(_rb)
         _too_short = 0 < getattr(self, "_seq_used", 0) < _msc.TAPER_MIN_SEQUENCE if _total else False
