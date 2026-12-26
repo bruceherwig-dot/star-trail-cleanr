@@ -18,6 +18,7 @@ tools/*
 !tools/tile_fixr.py
 !tools/trail_fixr.py
 !tools/mask_viewr.py
+!tools/turbo_scoreboard.py
 
 # Generic pretrained models (we only ship trail_detector.pt)
 yolov8n-seg.pt

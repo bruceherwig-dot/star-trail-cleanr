@@ -49,6 +49,8 @@ import cv2
 import cv2 as c
 import numpy as np
 
+from modules.step_timer import count as step_count, snapshot, step as timed
+
 OUT_NAME = "STC_fast_preview.jpg"
 
 
@@ -119,7 +121,14 @@ def seeds(a,b,d,gm):
             if runs is not None:dots=sorted(runs[:,0].astype(float)*2+.5,key=lambda l:-np.linalg.norm(l[2:]-l[:2]))[:45]
     return t,r,dots,[] if lines is None else sorted(lines[:,0].astype(float)*2+.5,key=lambda l:-np.linalg.norm(l[2:]-l[:2]))
 
-def verify(a,b,d,t,o,ls,dots):
+def note(log,rule,line):
+    """Scoreboard only: record which rule threw a candidate line out (tools/turbo_scoreboard.py).
+    `log` is None in the app, so this does nothing there."""
+    if log is not None:
+        log.append((rule,*(int(round(float(v))) for v in line[:4])))
+
+
+def verify(a,b,d,t,o,ls,dots,log=None):
     tracks=[]
     for ii,l in enumerate(ls[:100]+dots):
         dotted=ii>=min(100,len(ls))
@@ -150,22 +159,22 @@ def verify(a,b,d,t,o,ls,dots):
                 tracks.append([*np.round(mid-14*u).astype(int).tolist(),*np.round(mid+(L+14)*u).astype(int).tolist(),int(np.ptp(visible)/2)+5])
                 continue
         # Persistent edges and surfaces can move in the breeze or catch light.
-        if t>=11 and np.ptp(np.median(base,axis=1))>t:continue
+        if t>=11 and np.ptp(np.median(base,axis=1))>t:note(log,'background has an edge or surface',l);continue
         if t==2 and c.countNonZero(c.compare(o[max(0,y-60):y+60,max(0,x-60):x+60],2,1))<6000:
-            if np.median(np.ptp(base,axis=0))>15:continue
+            if np.median(np.ptp(base,axis=0))>15:note(log,'background changes across the line',l);continue
             # Large amounts of motion adjacent to a candidate indicate moving scenery
             patch=np.s_[max(0,2*y-80):2*y+80,max(0,2*x-80):2*x+80]
-            if c.countNonZero(c.compare(c.absdiff(a[patch],d[patch]),10,1))>1550:continue
-        if t==2 and np.ptp(np.median(base,axis=1))>7:continue
+            if c.countNonZero(c.compare(c.absdiff(a[patch],d[patch]),10,1))>1550:note(log,'too much movement around it',l);continue
+        if t==2 and np.ptp(np.median(base,axis=1))>7:note(log,'uneven background',l);continue
         if dotted:
             peak=r[11:18].max(0)
-            if np.sum(peak>=5)<6 or np.sum(peak>=5)<2*np.sum(r[:7].max(0)>=5)+2*np.sum(r[-7:].max(0)>=5):continue
+            if np.sum(peak>=5)<6 or np.sum(peak>=5)<2*np.sum(r[:7].max(0)>=5)+2*np.sum(r[-7:].max(0)>=5):note(log,'dotted: too little light or too much beside it',l);continue
             hot=np.flatnonzero(peak>=4)
-            if len(hot)<5:continue
+            if len(hot)<5:note(log,'dotted: too little light or too much beside it',l);continue
             groups=np.split(hot,np.where(np.diff(hot)>5)[0]+1)
             loc=np.array([np.mean(g) for g in groups])
-            if len(loc)<4 or np.ptp(loc)<62 or np.max(np.diff(loc))>70:continue
-            if (r[:7]>4).mean()+(r[-7:]>4).mean()>.055:continue
+            if len(loc)<4 or np.ptp(loc)<62 or np.max(np.diff(loc))>70:note(log,'dotted: too few dashes or gaps too wide',l);continue
+            if (r[:7]>4).mean()+(r[-7:]>4).mean()>.055:note(log,'dotted: too little light or too much beside it',l);continue
             tracks.append([*np.round(p-10*u).astype(int).tolist(),*np.round(p+(L+10)*u).astype(int).tolist(),5])
             continue
         # Fit ridge in 12-pixel sections, limiting influence of isolated stars
@@ -174,10 +183,10 @@ def verify(a,b,d,t,o,ls,dots):
         z=np.maximum(z-.45*t,0)
         weights=z.sum(0)
         sel=weights>t
-        if sel.sum()<max(4,.55*n):continue
+        if sel.sum()<max(4,.55*n):note(log,'line too broken',l);continue
         shift=np.arange(-5,6)@z/np.maximum(.01,weights)
         slope,offset=np.polyfit((np.arange(n)*12+5.5)[sel],shift[sel],1)
-        if abs(slope)>.09:continue
+        if abs(slope)>.09:note(log,'line direction would not settle (curve?)',l);continue
         p=p+offset*v;u=u+slope*v;u/=np.linalg.norm(u);v=np.array([-u[1],u[0]])
         n=int(L)//10
         r,_=strip(-120,n*10+120)
@@ -187,16 +196,16 @@ def verify(a,b,d,t,o,ls,dots):
         scores=score.reshape(-1,10).mean(1)
         good=np.flatnonzero(scores>.66*t)
         main=good[(good>=12)&(good<12+n)]
-        if len(main)<max(5,.62*n) or np.median(scores[12:12+n])<.88*t:continue
+        if len(main)<max(5,.62*n) or np.median(scores[12:12+n])<.88*t:note(log,'line too broken or too faint',l);continue
         grp=max(np.split(good,np.where(np.diff(good)>4)[0]+1),key=lambda g:np.isin(g,main).sum())
-        if len(grp)<5:continue
+        if len(grp)<5:note(log,'line too broken or too faint',l);continue
         lo,hi=int(grp[0]),int(grp[-1])+1
         profile=rr[:,lo*10:hi*10].mean(1)-bg[lo*10:hi*10].mean()
-        if profile[12:17].max()<t or profile[12:17].max()<1.35*max(profile[5:8].mean(),profile[-8:-5].mean()):continue
+        if profile[12:17].max()<t or profile[12:17].max()<1.35*max(profile[5:8].mean(),profile[-8:-5].mean()):note(log,'does not stand out from beside it',l);continue
         radius=3
         for j in range(3,10):
             if max(profile[14-j],profile[14+j])>.45*t:radius=j+1
-        if radius>=7 and (t>=11 or (t==2 and profile.max()<7)):continue
+        if radius>=7 and (t>=11 or (t==2 and profile.max()<7)):note(log,'too wide',l);continue
         radius=min(11,radius+1)
         tracks.append([*np.round(p+(10*lo-127)*u).astype(int).tolist(),*np.round(p+(10*hi-113)*u).astype(int).tolist(),radius])
     return link(tracks)
@@ -248,6 +257,146 @@ def link(tracks):
             tracks.pop(j);tracks.insert(0,[*pts[s.argmin()].tolist(),*pts[s.argmax()].tolist(),max(line[4],q[4])]);break
         else:result.append(line)
     return result
+# ---- Frame-to-frame linking (on in the app; fast_stack(link_frames=False) is the older behaviour) ----
+# A plane or satellite seen in the frame before or after carries on along nearly the same
+# path in this one, so a much fainter line is believable there than anywhere else.
+LINK_MIN_SEED = 80          # neighbour lines shorter than this do not fix a direction well
+LINK_BIN = 16               # pixels along the path per step
+LINK_MIN_HITS = 6           # lit steps needed (about 100 pixels)
+LINK_SLOPES = (-.04, -.02, 0.0, .02, .04)
+LINK_LEVEL = .45            # how bright a step must be, as a share of the noise level
+LINK_FILL = .8              # share of a run's steps that must be lit
+
+
+def follow(seed_lines, diff, noise):
+    """Look in `diff` (this frame minus the brighter neighbour, full size) along the path of
+    each neighbouring frame's line. Returns new [x, y, X, Y, radius] lines."""
+    cap = max(12, 4 * noise)            # a star on the path cannot carry it on its own
+    level = max(1.5, LINK_LEVEL * noise)
+    soft = c.min(diff, int(min(255, cap)))
+    found = []
+    for x, y, X, Y, _r in seed_lines:
+        p = np.array([x, y], float)
+        u = np.array([X, Y], float) - p
+        L = np.linalg.norm(u)
+        if L < LINK_MIN_SEED:
+            continue
+        u /= L
+        reach = min(2 * L, 600)
+        mid = p + u * (L / 2)           # the tilts pivot on the middle of the seed
+        steps = int((L + 2 * reach) // LINK_BIN)
+        s = np.arange(steps * LINK_BIN, dtype='f') - (L / 2 + reach)
+        w = np.arange(-22, 23, dtype='f')[:, None]
+        best = None
+        for slope in LINK_SLOPES:
+            d = u + slope * np.array([-u[1], u[0]])
+            d /= np.linalg.norm(d)
+            v = np.array([-d[1], d[0]])
+            mx = (mid[0] + s * d[0] + w * v[0]).astype('f')
+            my = (mid[1] + s * d[1] + w * v[1]).astype('f')
+            strip = c.remap(soft, mx, my, c.INTER_LINEAR, borderValue=0).astype('f')
+            strip = c.blur(strip, (1, 3))
+            bins = strip.reshape(45, steps, LINK_BIN).mean(2)
+            sides = bins[:-14], bins[14:]                   # 7 px either side of each row
+            contrast = bins[7:-7] - (sides[0] + sides[1]) / 2
+            beside = np.maximum(*sides)
+            lit = contrast > level
+            for row in np.flatnonzero(lit.sum(1) >= LINK_MIN_HITS):
+                hits = np.flatnonzero(lit[row])
+                for run in np.split(hits, np.where(np.diff(hits) > 3)[0] + 1):
+                    if len(run) < LINK_MIN_HITS:
+                        continue
+                    lo, hi = run[0], run[-1] + 1
+                    if len(run) < LINK_FILL * (hi - lo):
+                        continue
+                    if np.mean(beside[row, lo:hi] > bins[row + 7, lo:hi] - level / 2) > .35:
+                        continue        # just as bright beside it: a patch, not a line
+                    score = float(contrast[row, run].sum())
+                    if best is None or score > best[0]:
+                        off = row - 15  # bins row 7 is the first contrast row, 22 is the path
+                        a = mid + d * (s[lo * LINK_BIN] - 8) + v * off
+                        b = mid + d * (s[hi * LINK_BIN - 1] + 8) + v * off
+                        best = (score, [*np.round(a).astype(int).tolist(),
+                                        *np.round(b).astype(int).tolist(), 5])
+        if best:
+            found.append(best[1])
+    return found
+
+
+# ---- Following a trail (on whenever frame linking is on) ----
+# Planes turn and fisheye lenses bend paths, so a straight line catches only part of a
+# curve. Walk on from each end of a caught line, letting the direction turn a little at
+# each step, for as long as there is still a line to see.
+WALK_TURN = 16.0            # most the direction may change in one step, degrees
+WALK_STEP = 24              # pixels moved per step
+WALK_LOOK = 48              # pixels looked ahead to choose the direction
+WALK_SIDE = 7               # how far either side the line must stand out
+WALK_LEVEL = .45            # how bright, as a share of the noise level
+WALK_SEED = 60              # caught lines shorter than this do not fix a direction
+WALK_MISS = 2               # blank steps it may bridge (dashed trails)
+WALK_HITS = 3               # lit steps needed before anything is added
+WALK_STEPS = 80             # longest walk
+
+
+def walk(tracks, diff, noise):
+    """Continue each [x, y, X, Y, radius] line past both ends through `diff` (this frame
+    minus the brighter neighbour, full size). Returns the new short segments."""
+    cap = max(12, 4 * noise)
+    level = max(1.5, WALK_LEVEL * noise)
+    soft = c.blur(c.min(diff, int(min(255, cap))), (3, 3))
+    angles = np.deg2rad(np.arange(-WALK_TURN, WALK_TURN + .1, 2.0))
+    ahead = np.arange(4, WALK_LOOK + 4, dtype='f')
+    across = np.array([-WALK_SIDE, 0, WALK_SIDE], 'f')
+    count = len(angles)
+    third = WALK_LOOK // 3
+    out = []
+    for x, y, X, Y, r in tracks:
+        a = np.array([x, y], float)
+        b = np.array([X, Y], float)
+        if np.linalg.norm(b - a) < WALK_SEED:
+            continue
+        for p, q in ((a, b), (b, a)):
+            pos = q.copy()
+            u = (q - p) / np.linalg.norm(q - p)
+            head = np.arctan2(u[1], u[0])
+            path = [pos.copy()]
+            good = miss = last = 0
+            for _ in range(WALK_STEPS):
+                th = head + angles
+                d = np.c_[np.cos(th), np.sin(th)].astype('f')
+                v = np.c_[-d[:, 1], d[:, 0]]
+                mx = (pos[0] + ahead[None, None, :] * d[:, 0, None, None]
+                      + across[None, :, None] * v[:, 0, None, None]).astype('f')
+                my = (pos[1] + ahead[None, None, :] * d[:, 1, None, None]
+                      + across[None, :, None] * v[:, 1, None, None]).astype('f')
+                strip = c.remap(soft, mx.reshape(count * 3, -1), my.reshape(count * 3, -1),
+                                c.INTER_LINEAR, borderValue=0).reshape(count, 3, -1).astype('f')
+                contrast = strip[:, 1] - np.maximum(strip[:, 0], strip[:, 2])
+                thirds = contrast[:, :third * 3].reshape(count, 3, -1).mean(2)
+                score = thirds.mean(1) - np.abs(angles) * .5        # prefer going straight on
+                k = int(np.argmax(score))
+                lit = score[k] > level and (thirds[k] > level * .6).sum() >= 2
+                if lit:
+                    head = th[k]
+                    good += 1
+                    miss = 0
+                else:
+                    miss += 1
+                pos = pos + WALK_STEP * np.array([np.cos(head), np.sin(head)])
+                if not (0 <= pos[0] < diff.shape[1] and 0 <= pos[1] < diff.shape[0]):
+                    break
+                path.append(pos.copy())
+                if lit:
+                    last = len(path) - 1
+                if miss > WALK_MISS:
+                    break
+            if good >= WALK_HITS:
+                for m, n in zip(path[:last], path[1:last + 1]):
+                    out.append([*np.round(m).astype(int).tolist(),
+                                *np.round(n).astype(int).tolist(), int(min(r, 6))])
+    return out
+
+
 def mask(shape,tracks,g):
     m=np.zeros(shape,np.uint8)
     for x,y,X,Y,r in tracks:c.line(m,(x,y),(X,Y),255,2*r)
@@ -293,7 +442,10 @@ def glow(a,line):
     if not patch.size:return True
     # Broad orange illumination such as fire or a lamp. A line occupies little area.
     blue,green,red=c.mean(patch)[:3]
-    return red>112 and red-blue>59
+    if not (red>112 and red-blue>59):return False
+    # A smooth coloured sky (aurora, light pollution) is orange too. Fire and lamps are uneven.
+    low,high=np.percentile(patch.mean(2),(5,95))
+    return bool(high-low>GLOW_UNEVEN)
 
 def dense_ok(a,b,d,line,t):
     # Chance alignments of unrelated stars have gaps in the central ridge.
@@ -354,10 +506,20 @@ def protect(a,b,d,tracks):
 
 
 
-def short_candidates(r,t,a,b,d):
+SHORT_GROW = 1.4            # second short pass: grow each bright piece down to this x noise
+GLOW_UNEVEN = 50            # orange sky only vetoes a line where brightness around it varies this much
+
+
+def short_candidates(r,t,a,b,d,grow=None):
     # Look for short, bright streaks. Require motion confirmation before masking.
 
     bi=c.compare(r,(2 if t==2 else max(12,int(t*(3.5 if t>=12 else 2.6)))),c.CMP_GT)
+    if grow:
+        # A thin trail can break into crumbs at the normal level. Keep only what touches
+        # a bright piece, but follow it down into its fainter parts.
+        _,lab=c.connectedComponents(c.compare(r,max(2,int(t*grow)),c.CMP_GT))
+        ids=np.unique(lab[bi>0])
+        bi=np.isin(lab,ids[ids>0]).astype(np.uint8)*255
     if c.countNonZero(bi)>35000:return []
     contours,_=c.findContours(bi,c.RETR_EXTERNAL,c.CHAIN_APPROX_SIMPLE)
     candidates=[]
@@ -461,9 +623,103 @@ def stack_max(result, a):
     return result
 
 
-def fast_stack(frames, mask_path=None, progress=None):
+# ---- Bright shapes that join a trail before and after (on whenever frame linking is on) ----
+# A plane turning sharply leaves an arc no straight-line search can accept. If something
+# bright, long and thin in the sky meets a caught line in the frame before at one end and
+# one in the frame after at the other, it is the same object, whatever its shape.
+SHAPE_BRIGHT = 25           # levels above both neighbouring frames
+SHAPE_LENGTH = 40           # shortest shape, pixels
+SHAPE_WIDTH = 18            # area may be at most this times the length
+SHAPE_REACH = 60            # how close an end must come to the neighbour frame's line
+
+
+def star_motion(before, after, cx, cy, half=384):
+    """How far the stars around (cx, cy) move from the frame before to the frame after."""
+    y0 = max(0, min(cy - half, before.shape[0] - 2 * half))
+    x0 = max(0, min(cx - half, before.shape[1] - 2 * half))
+
+    def dots(im):
+        w = im[y0:y0 + 2 * half, x0:x0 + 2 * half].astype(np.float32)
+        return np.clip(w - c.blur(w, (31, 31)) - 8, 0, 40)
+    a, z = dots(before), dots(after)
+    (dx, dy), _ = c.phaseCorrelate(a, z, c.createHanningWindow(a.shape[::-1], c.CV_32F))
+    return np.array([dx, dy])
+
+
+def moves_like_stars(triple, xs, ys):
+    """True if the shape is there again where a star would be, one frame before and after.
+    A bright star is brighter than both neighbours too, and has a piece on either side."""
+    before, frame, after = triple
+    d = star_motion(before, after, int(xs.mean()), int(ys.mean())) / 2
+    around = frame[max(0, ys.min() - 40):ys.max() + 40, max(0, xs.min() - 40):xs.max() + 40]
+    bg = np.median(around)
+    mine = frame[ys, xs].astype(float) - bg
+
+    def there(im, sign):
+        x = np.clip(np.round(xs + sign * d[0]).astype(int), 4, im.shape[1] - 5)
+        y = np.clip(np.round(ys + sign * d[1]).astype(int), 4, im.shape[0] - 5)
+        best = np.max([im[y + j, x + i] for i in (-3, 0, 3) for j in (-3, 0, 3)], axis=0)
+        return best.astype(float) - bg > .4 * mine
+    core = mine > .5 * np.percentile(mine, 90)
+    return bool((there(before, -1) & there(after, 1))[core].mean() > .6)
+
+
+def find_shapes(triple, ground_mask):
+    """The bright, long, thin shapes of a frame, as (xs, ys, one end, other end).
+    `triple` is (before, this, after), full size. Needs no other frame's lines, so it
+    runs on the worker threads."""
+    diff = c.subtract(triple[1], c.max(triple[0], triple[2]))
+    if ground_mask is not None:
+        c.subtract(diff, ground_mask, diff)
+    bright = c.threshold(diff, SHAPE_BRIGHT, 1, c.THRESH_BINARY)[1]
+    bright = c.morphologyEx(bright, c.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    _, lab, st, _ = c.connectedComponentsWithStats(bright)
+    size = np.hypot(st[:, 2], st[:, 3])
+    good = (size >= SHAPE_LENGTH) & (st[:, 4] <= SHAPE_WIDTH * size)
+    good[0] = False
+    out = []
+    for k in np.flatnonzero(good):
+        x, y, w, h = st[k, :4]
+        ys, xs = np.nonzero(lab[y:y + h, x:x + w] == k)
+        xs, ys = xs + x, ys + y
+        q = np.c_[xs, ys].astype(float)
+        along = (q - q.mean(0)) @ np.linalg.eigh(np.cov((q - q.mean(0)).T))[1][:, -1]
+        out.append((xs, ys, q[along.argmin()], q[along.argmax()]))
+    return out
+
+
+def joined_shapes(triple, shapes, prev, nxt, pool=None):
+    """Mask of the `shapes` (from find_shapes) that join the lines `prev` (frame before)
+    to the lines `nxt` (frame after) and do not move like stars, or None."""
+    if not shapes or not len(prev) or not len(nxt):
+        return None
+    ends = lambda lines: np.array([v for l in lines for v in (l[:2], l[2:4])], float)
+    a, z = ends(prev), ends(nxt)
+
+    def near(point, points):
+        return np.min(np.linalg.norm(points - point, axis=1)) < SHAPE_REACH
+
+    joined = [(xs, ys) for xs, ys, e0, e1 in shapes
+              if (near(e0, a) and near(e1, z)) or (near(e1, a) and near(e0, z))]
+    stars = list((pool.map if pool else map)(lambda q: moves_like_stars(triple, *q), joined))
+    keep = [q for q, star in zip(joined, stars) if not star]
+    if len(joined) > len(keep):
+        step_count("turbo.shape_rule", "spared_as_star", len(joined) - len(keep))
+    if not keep:
+        return None
+    step_count("turbo.shape_rule", "removed", len(keep))
+    found = np.zeros(triple[1].shape, np.uint8)
+    for xs, ys in keep:
+        found[ys, xs] = 255
+    return c.dilate(found, np.ones((9, 9), np.uint8))
+
+
+def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=False):
     """Stack `frames` (ordered paths) with the single-frame lines taken out. Returns
-    the stack at the frames' own depth. `progress(done, total)` is called per frame."""
+    the stack at the frames' own depth. `progress(done, total)` is called per frame.
+    `report(index, removed_mask_or_None, noise_level, rejected)` is for the scoreboard
+    (tools/turbo_scoreboard.py) and changes nothing in the picture.
+    `link_frames` turns on frame-to-frame linking; the app (main below) turns it on."""
     n = len(frames)
     if n < 3:
         raise ValueError("need at least 3 frames")
@@ -486,8 +742,15 @@ def fast_stack(frames, mask_path=None, progress=None):
                 raise ValueError(f"{name} is a different size from the first photo, so the photos cannot be "
                                  "combined. Take it out of the folder and try again.")
         t, o, dots, ls = seeds(a[2], x[2], z[2], gm)
-        tracks = verify(a[1], x[1], z[1], t, o, ls, dots)
+        log = [] if report else None
+        tracks = verify(a[1], x[1], z[1], t, o, ls, dots, log)
         short = short_candidates(o, t, a[1], x[1], z[1])
+        grown = short_candidates(o, t, a[1], x[1], z[1], grow=SHORT_GROW)
+        if log is not None:
+            for q in grown:
+                if q not in short:
+                    note(log, 'added by growing broken pieces', q)
+        short += grown
         if t == 2:
             short += strobes(o, a[1], x[1], z[1])
             # Red strobes may barely register in a luminance image.
@@ -497,15 +760,28 @@ def fast_stack(frames, mask_path=None, progress=None):
             ra, rx, rz = map(red, (a, x, z))
             rt, ro, rd, rl = seeds(ra[1], rx[1], rz[1], gm)
             if rt <= 3:
-                short += verify(ra[0], rx[0], rz[0], rt, ro, rl, rd)
-        tracks = [q for q in tracks if not glow(x[0], q) and dense_ok(a[1], x[1], z[1], q, t)]
-        short = [q for q in short if not glow(x[0], q) and dense_ok(a[1], x[1], z[1], q, t)]
+                short += verify(ra[0], rx[0], rz[0], rt, ro, rl, rd, log)
+        def passes(q):
+            if glow(x[0], q):
+                note(log, 'orange glow around it', q)
+                return False
+            if not dense_ok(a[1], x[1], z[1], q, t):
+                note(log, 'broken centre (looks like stars lining up)', q)
+                return False
+            return True
+
+        tracks = [q for q in tracks if passes(q)]
+        short = [q for q in short if passes(q)]
         reg, _shapes = bright_regions(o)
         if reg is not None and gm is not None:
             reg = c.subtract(reg, gm)       # never inside the painted foreground
-        return x[3], tracks, protect(a[1], x[1], z[1], tracks + short), short, reg
+        shapes = []
+        if link_frames:
+            with timed("turbo.shape_find"):
+                shapes = find_shapes((a[1], x[1], z[1]), g)
+        return x[3], tracks, protect(a[1], x[1], z[1], tracks + short), short, reg, (t, log), ((a[1], x[1], z[1]) if link_frames else None), shapes
 
-    with ThreadPoolExecutor(workers) as pool:
+    with ThreadPoolExecutor(workers) as pool, ThreadPoolExecutor(workers) as side:
         def get(i):
             i = max(0, min(i, n - 1))
             if i not in cache:
@@ -522,13 +798,50 @@ def fast_stack(frames, mask_path=None, progress=None):
             submit(i)
         last = []
         for i in range(n):
-            a, tracks, keep, short, reg = tasks.pop(i).result()
+            a, tracks, keep, short, reg, (noise, log), triple, shapes = tasks.pop(i).result()
             near = last
+            before_lines, after_lines = last, []
+            seeds_next = []
             if i + 1 in tasks:
                 nxt = tasks[i + 1].result()
                 near = near + nxt[1] + nxt[3]
+                seeds_next = nxt[1]
+                after_lines = nxt[1] + nxt[3]
+            followed = []
+            if link_frames:
+                # Only lines the normal search found lead the way. Letting a followed line
+                # lead on to the next frame was tried: many more lines, no more trails.
+                diff = c.subtract(triple[1], c.max(triple[0], triple[2]))
+                if g is not None:
+                    c.subtract(diff, g, diff)
+                followed = follow(last + seeds_next, diff, noise)
+                if followed:
+                    keep = keep + protect(*triple, followed)
+                    for q in followed:
+                        note(log, 'added by frame linking', q)
             last = tracks + short
-            tracks = link(tracks + moving(short, near))
+            partnered = moving(short, near)
+            if report:
+                for q in short:
+                    if q not in partnered:
+                        note(log, 'short: no matching piece in the next or previous frame', q)
+            tracks = link(tracks + partnered) + followed
+            if link_frames:
+                diff = c.subtract(triple[1], c.max(triple[0], triple[2]))
+                if g is not None:
+                    c.subtract(diff, g, diff)
+                walked = walk(tracks, diff, noise)
+                if walked:
+                    keep = keep + protect(*triple, walked)
+                    tracks = tracks + walked
+                    for q in walked:
+                        note(log, 'added by following the trail', q)
+                with timed("turbo.shape_rule"):
+                    found = joined_shapes(triple, shapes, before_lines, after_lines, side)
+                if found is not None:
+                    reg = found if reg is None else c.max(found, c.resize(
+                        reg, (found.shape[1], found.shape[0]), interpolation=c.INTER_NEAREST))
+            removed = None
             if i + window < n:
                 submit(i + window)
             if tracks or reg is not None:
@@ -539,6 +852,7 @@ def fast_stack(frames, mask_path=None, progress=None):
                     m = c.max(m, c.resize(reg, (m.shape[1], m.shape[0]), interpolation=c.INTER_NEAREST))
                 for yy, xx in keep:
                     m[yy, xx] = 0
+                removed = m
                 pts = c.findNonZero(m)
                 if pts is not None:
                     a[pts[:, 0, 1], pts[:, 0, 0]] = 0
@@ -546,6 +860,8 @@ def fast_stack(frames, mask_path=None, progress=None):
                 result = a.copy()
             else:
                 result = stack_max(result, a)
+            if report:
+                report(i, removed, noise, log)
             if progress:
                 progress(i + 1, n)
     return result
@@ -584,7 +900,11 @@ def main(argv=None):
         def progress(done, total):
             print(f"FASTPREVIEW {done}/{total}", flush=True)
 
-        stack = fast_stack(frames, mask_path, progress)
+        stack = fast_stack(frames, mask_path, progress, link_frames=True)
+        timing = snapshot()
+        for name in ("turbo.shape_find", "turbo.shape_rule"):
+            calls, seconds = timing["steps"].get(name, [0, 0.0])
+            print(f"{name}: {calls} frames, {seconds:.1f}s, {timing['counts'].get(name, {})}", flush=True)
         if args.save_as:
             out = args.save_as
             os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
