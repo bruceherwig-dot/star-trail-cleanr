@@ -2,6 +2,19 @@
 
 ---
 
+## v3.30-beta
+TURBO catches more planes, keeps your stars solid, and now shows you what it took out.
+
+- **New: a reverse star trail with every TURBO run.** It is your middle photo with everything TURBO removed drawn back on, saved beside your star trail picture.
+- **Fixed: TURBO could cut star trails into dashes** on some nights when a foreground mask was painted.
+- **Improved: TURBO finds more trails.** Blinking red and green plane lights, the second line beside a plane's first, curving trails, broken short pieces and trails over orange sky.
+- **New: an "i" after the TURBO and DEEP CLEAN lines** says how each one works.
+- **Improved: the other "i" buttons.** They are quieter, open on a click instead of on hover, and there is one for each style.
+- **Improved: the main page.** The window opens tall and wide enough to show everything, the Frame Range bar shares a row with How many frames, and the style descriptions are in plain words.
+- **Smoke tests:** 1,232 passing.
+
+---
+
 ## v3.29-beta
 This release fixes a batch of problems found in a careful review of the code. Most are things that only go wrong on unusual folders or after a failed save, but each one could have cost you a clean or a mask.
 
