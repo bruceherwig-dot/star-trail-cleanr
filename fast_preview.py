@@ -714,12 +714,23 @@ def joined_shapes(triple, shapes, prev, nxt, pool=None):
     return c.dilate(found, np.ones((9, 9), np.uint8))
 
 
-def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=False):
+def reverse_light(frame, before, after, at):
+    """The light a trail ADDED to `frame` at the pixels `at` (rows, columns): how much
+    brighter it is there than the frames either side. Adding this (not the pixels
+    themselves) keeps one frame's brighter or darker sky from showing up as a band.
+    Only the trail pixels are touched, so it costs next to nothing."""
+    f = frame[at]
+    return f - np.minimum(f, np.maximum(before[at], after[at]))
+
+
+def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=False, reverse=None):
     """Stack `frames` (ordered paths) with the single-frame lines taken out. Returns
     the stack at the frames' own depth. `progress(done, total)` is called per frame.
     `report(index, removed_mask_or_None, noise_level, rejected)` is for the scoreboard
     (tools/turbo_scoreboard.py) and changes nothing in the picture.
-    `link_frames` turns on frame-to-frame linking; the app (main below) turns it on."""
+    `link_frames` turns on frame-to-frame linking; the app (main below) turns it on.
+    `reverse`, if a dict, gets reverse["picture"]: the REVERSE star trail, 8-bit, which is
+    the middle frame with every removed trail drawn back on. The stack is the same either way."""
     n = len(frames)
     if n < 3:
         raise ValueError("need at least 3 frames")
@@ -732,6 +743,8 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
     result = None
 
     size0 = first[3].shape[:2]
+    middle = n // 2
+    lights = base = own = None
 
     def job(prev, cur, nxt, names):
         a = prev.result()
@@ -779,7 +792,7 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
         if link_frames:
             with timed("turbo.shape_find"):
                 shapes = find_shapes((a[1], x[1], z[1]), g)
-        return x[3], tracks, protect(a[1], x[1], z[1], tracks + short), short, reg, (t, log), ((a[1], x[1], z[1]) if link_frames else None), shapes
+        return x[3], tracks, protect(a[1], x[1], z[1], tracks + short), short, reg, (t, log), ((a[1], x[1], z[1]) if link_frames else None), shapes, ((a[0], x[0], z[0]) if reverse is not None else None)
 
     with ThreadPoolExecutor(workers) as pool, ThreadPoolExecutor(workers) as side:
         def get(i):
@@ -798,7 +811,7 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
             submit(i)
         last = []
         for i in range(n):
-            a, tracks, keep, short, reg, (noise, log), triple, shapes = tasks.pop(i).result()
+            a, tracks, keep, short, reg, (noise, log), triple, shapes, colour = tasks.pop(i).result()
             near = last
             before_lines, after_lines = last, []
             seeds_next = []
@@ -842,6 +855,8 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                     reg = found if reg is None else c.max(found, c.resize(
                         reg, (found.shape[1], found.shape[0]), interpolation=c.INTER_NEAREST))
             removed = None
+            if reverse is not None and i == middle:
+                base = colour[1].copy()
             if i + window < n:
                 submit(i + window)
             if tracks or reg is not None:
@@ -855,7 +870,17 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                 removed = m
                 pts = c.findNonZero(m)
                 if pts is not None:
-                    a[pts[:, 0, 1], pts[:, 0, 0]] = 0
+                    at = (pts[:, 0, 1], pts[:, 0, 0])
+                    if reverse is not None:
+                        with timed("turbo.reverse"):
+                            light = reverse_light(colour[1], colour[0], colour[2], at)
+                            if lights is None:
+                                lights = np.zeros_like(colour[1])
+                            lights[at] = np.maximum(lights[at], light)
+                            if i == middle:
+                                own = (at, light)    # already in the middle frame: not to be added twice
+                        step_count("turbo.reverse", "frames_with_trails", 1)
+                    a[at] = 0
             if result is None:
                 result = a.copy()
             else:
@@ -864,6 +889,11 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                 report(i, removed, noise, log)
             if progress:
                 progress(i + 1, n)
+    if reverse is not None:
+        if own is not None:
+            at, light = own
+            base[at] -= np.minimum(base[at], light)
+        reverse["picture"] = base if lights is None else c.add(base, lights)
     return result
 
 
@@ -882,6 +912,8 @@ def main(argv=None):
     ap.add_argument("--save-as", default="",
                     help="exact file to write the picture to (the app asks the person). "
                          "Without it the picture goes in <output>/STC Extras/")
+    ap.add_argument("--reverse-as", default="",
+                    help="also make the reverse star trail (one frame plus every trail) at this file")
     args = ap.parse_args(argv)
     c.setNumThreads(1)
     try:
@@ -900,9 +932,12 @@ def main(argv=None):
         def progress(done, total):
             print(f"FASTPREVIEW {done}/{total}", flush=True)
 
-        stack = fast_stack(frames, mask_path, progress, link_frames=True)
+        reverse = {} if args.reverse_as else None
+        stack = fast_stack(frames, mask_path, progress, link_frames=True, reverse=reverse)
         timing = snapshot()
-        for name in ("turbo.shape_find", "turbo.shape_rule"):
+        for name in ("turbo.shape_find", "turbo.shape_rule", "turbo.reverse"):
+            if name not in timing["steps"] and name == "turbo.reverse":
+                continue
             calls, seconds = timing["steps"].get(name, [0, 0.0])
             print(f"{name}: {calls} frames, {seconds:.1f}s, {timing['counts'].get(name, {})}", flush=True)
         if args.save_as:
@@ -915,6 +950,9 @@ def main(argv=None):
         if not robust_imwrite(part, to_jpeg_ready(stack), [c.IMWRITE_JPEG_QUALITY, 95]):
             raise IOError("could not write the picture")
         os.replace(part, out)       # the real name only ever holds a complete picture
+        if reverse is not None:
+            if not robust_imwrite(args.reverse_as, reverse["picture"], [c.IMWRITE_JPEG_QUALITY, 95]):
+                raise IOError("could not write the reverse star trail")
         print(f"FASTPREVIEW_TIME {time.perf_counter() - start:.1f}", flush=True)
         print(f"FASTPREVIEW_DONE {out}", flush=True)
         return 0
