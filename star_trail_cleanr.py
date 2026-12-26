@@ -5756,7 +5756,7 @@ class MainWindow(QMainWindow):
         results_row = QHBoxLayout()
         results_row.setSpacing(16)
 
-        def _mode_column(button, note_text):
+        def _mode_column(button, note_text, info_text):
             col = QVBoxLayout()
             col.setSpacing(4)
             col.addWidget(button)
@@ -5764,7 +5764,16 @@ class MainWindow(QMainWindow):
             note.setWordWrap(True)
             note.setAlignment(Qt.AlignHCenter)
             note.setStyleSheet("color: gray; font-size: 12px;")
-            col.addWidget(note)
+            # The "i" sits right after the line: the line takes only the width its words need.
+            note.ensurePolished()
+            note.setMaximumWidth(note.fontMetrics().horizontalAdvance(note_text) + 8)
+            row = QHBoxLayout()
+            row.setSpacing(4)
+            row.addStretch(1)
+            row.addWidget(note, 1000)
+            row.addWidget(_info_icon(info_text))
+            row.addStretch(1)
+            col.addLayout(row)
             return col
 
         mode_row = QHBoxLayout()
@@ -5781,7 +5790,11 @@ class MainWindow(QMainWindow):
         self._fast_btn.setStyleSheet(self._fast_btn_css)
         self._fast_btn.clicked.connect(self._run_fast_preview)
         mode_row.addLayout(_mode_column(
-            self._fast_btn, "Quick cleaned star trail picture, plus a reverse star trail."), 2)
+            self._fast_btn, "Quick cleaned star trail picture, plus a reverse star trail.",
+            "Compares each photo with the ones before and after it, and removes streaks that "
+            "don't belong. You get two pictures: your cleaned star trail, and a reverse star trail "
+            "showing what was taken out. It's quick and not perfect: it can miss faint trails and "
+            "leave small gaps in star trails. It doesn't save cleaned frames."), 2)
 
         self._run_btn = QPushButton("DEEP CLEAN")
         self._run_btn.setFixedHeight(50)
@@ -5793,7 +5806,10 @@ class MainWindow(QMainWindow):
         )
         self._run_btn.clicked.connect(self._run)
         mode_row.addLayout(_mode_column(
-            self._run_btn, "Cleans and saves every frame. More thorough; takes longer."), 3)
+            self._run_btn, "Cleans and saves every frame. More thorough; takes longer.",
+            "AI searches every photo for airplane and satellite trails and repairs them using "
+            "the photos before and after. You get every frame cleaned and saved, ready for star "
+            "trails and timelapse. It takes longer."), 3)
         self._setup_open_btn = QPushButton("Open Cleaned Folder")
         self._setup_open_btn.setFixedHeight(48)
         self._setup_open_btn.setStyleSheet(
