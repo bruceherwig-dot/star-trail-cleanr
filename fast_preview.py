@@ -102,12 +102,19 @@ def scan_np(src,t):
 
 def seeds(a,b,d,gm):
     r=c.subtract(b,c.max(a,d))
-    if gm is not None:c.subtract(r,gm,r)
-    # estimate noise from sampled sky
-    s=r[::13,::13]
-    if gm is not None:s=s[gm[::13,::13]==0]
-    if s.size==0:raise ValueError('The foreground mask covers the whole picture, so there is no sky to clean. Open the mask and paint only the ground.')
-    t=max(2,int(np.percentile(s,95)*1.35+.5))
+    # The noise level is judged twice, from the whole picture and from the sky alone, and the
+    # quieter reading is used. Judged from the sky alone it can come out high on a few frames,
+    # the star-field protections (t==2) switch off, and moving stars are cut into dashes. The
+    # mask still keeps every removal off the ground.
+    s=r[::13,::13].copy()
+    noise=np.percentile(s,95)
+    if gm is not None:
+        sky=s[gm[::13,::13]==0]
+        if sky.size==0:
+            raise ValueError('The foreground mask covers the whole picture, so there is no sky to clean. Open the mask and paint only the ground.')
+        c.subtract(r,gm,r)
+        noise=min(noise,np.percentile(sky,95))
+    t=max(2,int(noise*1.35+.5))
     out=np.zeros_like(r)
     out=scan_np(np.ascontiguousarray(r),t)
     lines=c.HoughLinesP(out,1,np.pi/720,18,minLineLength=28,maxLineGap=24)
@@ -405,6 +412,110 @@ def mask(shape,tracks,g):
 
 
 
+# ---- Coloured blinks are proof of a plane ----
+# No star blinks red or green in a straight row. So a row of such flashes, new in this frame, is
+# taken on every frame, noisy or quiet, together with whatever lines run beside it (a plane's
+# two wing lights draw a pair), with none of the other tests.
+RED_MIN = 45          # how much purer in colour (red, or green) the new light must be, at least
+RED_AREA = 12         # smallest flash, in pixels
+RED_COUNT = 5         # flashes needed in one straight row
+RED_GAP = 420         # longest jump between one flash and the next, in pixels
+RED_REACH = 45        # how far to each side a plane's other lines are looked for
+
+
+def even(steps):
+    """True when the jumps between flashes keep a beat. Each jump is judged against its
+    neighbours, so the beat may drift slowly (a plane coming closer), and a missed flash counts
+    as two beats. A beat that keeps doubling is not a beat."""
+    if np.median(steps) < 12 or len(steps) < 2:
+        return False
+    local = np.array([np.median(steps[max(i - 2, 0):i + 3]) for i in range(len(steps))])
+    if len(local) > 1 and np.any(np.abs(np.log2(local[1:] / local[:-1])) >= .3):
+        return False                                  # the beat itself is jumping about
+    beats = np.round(steps / local)
+    good = (beats >= 1) & (beats <= 3)
+    good[good] = np.abs(steps[good] / (beats[good] * local[good]) - 1) <= .25
+    return bool(np.mean(good) >= .8 and np.mean(beats == 1) >= .6)
+
+
+def flash_spots(channel, g):
+    """Centres of the small solid spots of one pure colour in `channel`. The bar rises with the
+    grain of the frame, so a noisy night does not fill up with make-believe flashes."""
+    bar = max(RED_MIN, int(3 * np.percentile(channel[::7, ::7], 99.5)))
+    spot = c.compare(channel, bar, c.CMP_GT)
+    if g is not None:
+        c.subtract(spot, g, spot)
+    count, _, stats, centres = c.connectedComponentsWithStats(spot)
+    # A flash is a small solid spot. The coloured fringe along a star trail is long and thin.
+    ok = [i for i in range(1, count)
+          if RED_AREA <= stats[i, c.CC_STAT_AREA] <= 900
+          and stats[i, c.CC_STAT_AREA] >= .45 * stats[i, c.CC_STAT_WIDTH] * stats[i, c.CC_STAT_HEIGHT]
+          and max(stats[i, c.CC_STAT_WIDTH], stats[i, c.CC_STAT_HEIGHT]) <= 34
+          and max(stats[i, c.CC_STAT_WIDTH], stats[i, c.CC_STAT_HEIGHT])
+          <= 3 * min(stats[i, c.CC_STAT_WIDTH], stats[i, c.CC_STAT_HEIGHT])]
+    ok = sorted(ok, key=lambda i: -stats[i, c.CC_STAT_AREA])[:150]
+    return centres[ok]
+
+
+def red_planes(a, b, d, g):
+    """`a`, `b`, `d` are the colour frames before, this one and after; `g` the painted ground.
+    Returns track entries [x, y, X, Y, half_width] for every row of red or green flashes.
+    (White flashes are left to the other rules: a single new white dot can be any star.)"""
+    new = c.subtract(b, c.max(a, d))
+    blue, green, red = c.split(new)
+    found = []
+    for channel in (c.subtract(red, c.max(blue, green)), c.subtract(green, c.max(blue, red))):
+        found += flash_rows(new, flash_spots(channel, g))
+    return found
+
+
+def flash_rows(new, points):
+    """The straight, evenly beating rows among `points`, widened to take in the lines beside them."""
+    light = c.cvtColor(new, c.COLOR_BGR2GRAY)
+    found = []
+    while len(points) >= RED_COUNT:
+        best = None
+        for i in range(len(points)):
+            for j in range(i + 1, len(points)):
+                along = points[j] - points[i]
+                length = np.linalg.norm(along)
+                if not 30 <= length <= RED_GAP:
+                    continue
+                u = along / length
+                rel = points - points[i]
+                on = np.flatnonzero(np.abs(rel @ np.array([-u[1], u[0]])) <= 6)
+                if len(on) < RED_COUNT or (best is not None and len(on) <= len(best[0])):
+                    continue
+                order = on[np.argsort(rel[on] @ u)]
+                steps = np.diff(rel[order] @ u)
+                run = max(np.split(order, np.flatnonzero(steps > RED_GAP) + 1), key=len)
+                if len(run) >= RED_COUNT and even(np.diff(rel[run] @ u)) and (best is None or len(run) > len(best[0])):
+                    best = (run, u)
+        if best is None:
+            break
+        run, u = best
+        pts = points[run]
+        mean = pts.mean(0)
+        u = np.linalg.svd(pts - mean)[2][0]
+        v = np.array([-u[1], u[0]])
+        t = (pts - mean) @ u
+        lo, hi = t.min(), t.max()
+        points = np.delete(points, run, axis=0)
+        if hi - lo < 120:
+            continue
+        # The lines running beside the flashes: steady light at the same offset most of the way.
+        s = np.arange(lo, hi, 2, dtype='f')
+        w = np.arange(-RED_REACH, RED_REACH + 1, dtype='f')[:, None]
+        xs, ys = [np.float32(mean[k]) + s * np.float32(u[k]) + w * np.float32(v[k]) for k in (0, 1)]
+        across = np.median(c.remap(light, xs, ys, c.INTER_LINEAR), axis=1)
+        lit = np.flatnonzero(across >= 4) - RED_REACH
+        half = int(min(RED_REACH, max(8, (np.abs(lit).max() if len(lit) else 0) + 6)))
+        step = float(np.median(np.diff(np.sort(t))))
+        ends = [mean + (lo - step) * u, mean + (hi + step) * u]
+        found.append([*np.round(ends[0]).astype(int).tolist(), *np.round(ends[1]).astype(int).tolist(), half])
+    return found
+
+
 def strobes(r,a,b,d):
     # Unite tightly spaced flashes, then check the individual points at full size.
     binary=c.compare(r,2,c.CMP_GT)
@@ -470,6 +581,84 @@ def dense_ok(a,b,d,line,t):
     if len(peaks)<5:return False
     gaps=np.diff(peaks)
     return np.std(gaps)<.30*np.mean(gaps) and np.ptp(peaks)>.65*len(score)
+
+
+# ---- A plane's second line ----
+# Two wing lights draw two lines side by side, sometimes spreading or curving apart. Once one
+# is found, the light new in this frame is searched right beside it for the other.
+SIDE_REACH = 50       # how far to each side of a found trail the partner is looked for
+SIDE_PIECE = 160      # the trail is searched in pieces about this long: far longer than a star
+SIDE_LIT = .8         # share of a piece that has to be lit
+
+
+def companions(new, tracks, triple=None):
+    """`new` is the grey light in this frame that neither neighbour has, ground blanked.
+    `triple` is the grey frames before, this one and after: a line that is there again where a
+    star would be is a star trail and is left alone (a long exposure draws long ones).
+    Returns track entries [x, y, X, Y, half_width] for lines running beside `tracks`."""
+    wide = c.dilate(new, np.ones((3, 3), np.uint8))
+    bar = max(4, int(np.percentile(new[::13, ::13], 98)) + 1)
+    offsets = np.arange(-SIDE_REACH, SIDE_REACH + 1, 2)
+    tilts = np.arange(-12, 13, 3)
+    start = np.repeat(offsets, len(tilts)).astype('f')[:, None]
+    tilt = np.tile(tilts, len(offsets)).astype('f')[:, None]
+    along = np.linspace(0, 1, SIDE_PIECE // 2, dtype='f')[None, :]
+    found = []
+    for x, y, X, Y, half in tracks:
+        step = np.array([X - x, Y - y], 'f')
+        length = float(np.linalg.norm(step))
+        if length < 200:
+            continue
+        u = step / length
+        v = np.array([-u[1], u[0]], 'f')
+        pieces = max(1, int(round(length / SIDE_PIECE)))
+        span = length / pieces
+        hits = []
+        for k in range(-1, pieces + 1):               # one piece past each end too
+            origin = np.array([x, y], 'f') + u * (k * span)
+            w = start + tilt * along
+            xs, ys = [origin[j] + along * span * u[j] + w * v[j] for j in (0, 1)]
+            band = c.remap(wide, np.float32(xs), np.float32(ys), c.INTER_NEAREST)
+            band[np.abs(w) < half] = 0                # the trail itself must not be found again
+            lit = (band >= bar).mean(1)
+            if np.median(lit) > .3:                   # a busy patch: nothing to tell apart
+                continue
+            end = start[:, 0] + tilt[:, 0]
+            clear = np.maximum(np.abs(start[:, 0]), np.abs(end)) > half
+            lit = np.where(clear & (lit >= SIDE_LIT), lit, 0)
+            if not lit.any():
+                continue
+            best = int(np.argmax(lit + np.median(band, 1) / 2000.))
+            hits.append((k, float(start[best, 0]), float(end[best]), float(lit[best]), origin))
+        kept = {}
+        for k, from_, to, lit, origin in hits:
+            # One piece alone must be nearly solid; otherwise the next piece has to carry it on.
+            carried = any((j == k + 1 and abs(f - to) <= 10) or (j == k - 1 and abs(t - from_) <= 10)
+                          for j, f, t, _, _ in hits)
+            if carried or (lit >= .95 and 0 <= k < pieces):
+                kept[k] = (from_, to)
+        for k in list(kept):                              # one missed piece between two found
+            if k + 2 in kept and k + 1 not in kept and abs(kept[k + 2][0] - kept[k][1]) <= 20:
+                kept[k + 1] = (kept[k][1], kept[k + 2][0])
+        lines = []
+        for k, (from_, to) in sorted(kept.items()):
+            origin = np.array([x, y], 'f') + u * (k * span)
+            p = origin + v * from_
+            q = origin + u * span + v * to
+            lines.append([*np.round(p).astype(int).tolist(), *np.round(q).astype(int).tolist(), 8])
+        if lines and triple is not None and like_stars(triple, lines):
+            continue
+        found += lines
+    return found
+
+
+def like_stars(triple, lines):
+    """moves_like_stars() for track entries: judged once on all of them together."""
+    frame = triple[1]
+    points = np.vstack([np.linspace(q[:2], q[2:4], 80) for q in lines])
+    xs, ys = np.round(points).astype(int).T
+    inside = (xs >= 0) & (ys >= 0) & (xs < frame.shape[1]) & (ys < frame.shape[0])
+    return bool(inside.sum() >= 20) and moves_like_stars(triple, xs[inside], ys[inside])
 
 
 def protect(a,b,d,tracks):
@@ -792,7 +981,10 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
         if link_frames:
             with timed("turbo.shape_find"):
                 shapes = find_shapes((a[1], x[1], z[1]), g)
-        return x[3], tracks, protect(a[1], x[1], z[1], tracks + short), short, reg, (t, log), ((a[1], x[1], z[1]) if link_frames else None), shapes, ((a[0], x[0], z[0]) if reverse is not None else None)
+        planes = red_planes(a[0], x[0], z[0], g)
+        for q in planes:
+            note(log, 'added: coloured flashes in a row', q)
+        return x[3], planes, tracks, protect(a[1], x[1], z[1], tracks + short + planes), short, reg, (t, log), ((a[1], x[1], z[1]) if link_frames else None), shapes, ((a[0], x[0], z[0]) if reverse is not None else None)
 
     with ThreadPoolExecutor(workers) as pool, ThreadPoolExecutor(workers) as side:
         def get(i):
@@ -811,15 +1003,15 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
             submit(i)
         last = []
         for i in range(n):
-            a, tracks, keep, short, reg, (noise, log), triple, shapes, colour = tasks.pop(i).result()
+            a, planes, tracks, keep, short, reg, (noise, log), triple, shapes, colour = tasks.pop(i).result()
             near = last
             before_lines, after_lines = last, []
             seeds_next = []
             if i + 1 in tasks:
                 nxt = tasks[i + 1].result()
-                near = near + nxt[1] + nxt[3]
-                seeds_next = nxt[1]
-                after_lines = nxt[1] + nxt[3]
+                near = near + nxt[2] + nxt[4]
+                seeds_next = nxt[2]
+                after_lines = nxt[2] + nxt[4]
             followed = []
             if link_frames:
                 # Only lines the normal search found lead the way. Letting a followed line
@@ -849,11 +1041,20 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                     tracks = tracks + walked
                     for q in walked:
                         note(log, 'added by following the trail', q)
+                with timed("turbo.side_line"):
+                    beside = companions(diff, tracks + planes, triple)
+                if beside:
+                    step_count("turbo.side_line", "added", len(beside))
+                    keep = keep + protect(*triple, beside)
+                    tracks = tracks + beside
+                    for q in beside:
+                        note(log, 'added: second line beside a trail', q)
                 with timed("turbo.shape_rule"):
                     found = joined_shapes(triple, shapes, before_lines, after_lines, side)
                 if found is not None:
                     reg = found if reg is None else c.max(found, c.resize(
                         reg, (found.shape[1], found.shape[0]), interpolation=c.INTER_NEAREST))
+            tracks = tracks + planes
             removed = None
             if reverse is not None and i == middle:
                 base = colour[1].copy()
