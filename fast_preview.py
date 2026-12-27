@@ -40,9 +40,11 @@ The painted foreground mask (STC Extras/foreground_mask.png) is honoured: nothin
 is blacked out inside it.
 """
 import argparse
+import json
 import os
 import sys
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
@@ -739,6 +741,20 @@ def short_candidates(r,t,a,b,d,grow=None):
         candidates.append([*(center-(W+3)*u).round().astype(int).tolist(),*(center+(W+3)*u).round().astype(int).tolist(),int(min(8,H+3))])
     return candidates
 
+# On a noisy photo the star guards in short_candidates() do not run (they are for quiet ones), and a
+# long-exposure star looks just like a short dash. There, a dash has to be clearly longer than a star.
+SHORT_STARS = 1.5           # times the longest star
+SHORT_ENDS = 6              # pixels short_candidates() adds to a piece's own length
+
+
+def longer_than_stars(pieces, longest_star):
+    """The short pieces too long to be a star. All of them if star length is unknown."""
+    if longest_star is None:
+        return pieces
+    return [q for q in pieces
+            if np.hypot(q[2] - q[0], q[3] - q[1]) - SHORT_ENDS >= SHORT_STARS * longest_star]
+
+
 def moving(lines,near):
     if not lines or not near:return []
     other=np.array(near)[:,:4].reshape(-1,2,2)
@@ -760,6 +776,11 @@ def load(path):
     an 8-bit colour copy and its grey and half-size blurred versions for the detector,
     and `full`, the frame at its own depth, which is what gets stacked (a 16-bit TIFF
     stays 16-bit). For an 8-bit frame `full` IS the colour copy."""
+    with timed("turbo.load"):
+        return _load(path)
+
+
+def _load(path):
     from modules.io_safe import robust_imread
     img = robust_imread(path, cv2.IMREAD_UNCHANGED)
     if img is None:
@@ -1054,6 +1075,10 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
             if frame[3].shape[:2] != size0:
                 raise ValueError(f"{name} is a different size from the first photo, so the photos cannot be "
                                  "combined. Take it out of the folder and try again.")
+        with timed("turbo.find"):
+            return find(a, x, z)
+
+    def find(a, x, z):
         t, o, dots, ls = seeds(a[2], x[2], z[2], gm)
         log = [] if report else None
         tracks = verify(a[1], x[1], z[1], t, o, ls, dots, log)
@@ -1064,6 +1089,13 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                 if q not in short:
                     note(log, 'added by growing broken pieces', q)
         short += grown
+        if t >= 3:
+            kept = longer_than_stars(short, longest_star)
+            for q in short:
+                if q not in kept:
+                    note(log, 'short: no longer than a star (noisy photo)', q)
+            step_count("turbo.short_dash", "skipped_star_sized", len(short) - len(kept))
+            short = kept
         if t == 2:
             short += strobes(o, a[1], x[1], z[1])
             # Red strobes may barely register in a luminance image.
@@ -1137,10 +1169,11 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
             if link_frames:
                 # Only lines the normal search found lead the way. Letting a followed line
                 # lead on to the next frame was tried: many more lines, no more trails.
-                diff = c.subtract(triple[1], c.max(triple[0], triple[2]))
-                if g is not None:
-                    c.subtract(diff, g, diff)
-                followed = follow(last + seeds_next, diff, noise)
+                with timed("turbo.follow"):
+                    diff = c.subtract(triple[1], c.max(triple[0], triple[2]))
+                    if g is not None:
+                        c.subtract(diff, g, diff)
+                    followed = follow(last + seeds_next, diff, noise)
                 if followed:
                     keep = keep + protect(*triple, followed)
                     for q in followed:
@@ -1156,7 +1189,8 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                 diff = c.subtract(triple[1], c.max(triple[0], triple[2]))
                 if g is not None:
                     c.subtract(diff, g, diff)
-                walked = walk(tracks, diff, noise)
+                with timed("turbo.follow"):
+                    walked = walk(tracks, diff, noise)
                 if walked:
                     keep = keep + protect(*triple, walked)
                     tracks = tracks + walked
@@ -1176,39 +1210,44 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                     reg = found if reg is None else c.max(found, c.resize(
                         reg, (found.shape[1], found.shape[0]), interpolation=c.INTER_NEAREST))
             tracks = tracks + planes
-            removed = None
-            if reverse is not None and i == middle:
-                base = colour[1].copy()
-            if i + window < n:
-                submit(i + window)
-            if tracks or reg is not None:
-                if a.dtype == np.uint8:
-                    a = a.copy()      # an 8-bit frame is shared with the neighbours' detection
-                m = mask(a.shape[:2], tracks, g)
-                if reg is not None:
-                    m = c.max(m, c.resize(reg, (m.shape[1], m.shape[0]), interpolation=c.INTER_NEAREST))
-                for yy, xx in keep:
-                    m[yy, xx] = 0
-                if g is not None:
-                    c.subtract(m, g, m)   # the last word: nothing inside the painted mask is touched
-                removed = m
-                pts = c.findNonZero(m)
-                if pts is not None:
-                    at = (pts[:, 0, 1], pts[:, 0, 0])
-                    if reverse is not None:
-                        with timed("turbo.reverse"):
-                            light = reverse_light(colour[1], colour[0], colour[2], at)
-                            if lights is None:
-                                lights = np.zeros_like(colour[1])
-                            lights[at] = np.maximum(lights[at], light)
-                            if i == middle:
-                                own = (at, light)    # already in the middle frame: not to be added twice
-                        step_count("turbo.reverse", "frames_with_trails", 1)
-                    a[at] = 0
-            if result is None:
-                result = a.copy()
-            else:
-                result = stack_max(result, a)
+            pts = None
+            with timed("turbo.remove_and_stack"):
+                removed = None
+                if reverse is not None and i == middle:
+                    base = colour[1].copy()
+                if i + window < n:
+                    submit(i + window)
+                if tracks or reg is not None:
+                    if a.dtype == np.uint8:
+                        a = a.copy()      # an 8-bit frame is shared with the neighbours' detection
+                    m = mask(a.shape[:2], tracks, g)
+                    if reg is not None:
+                        m = c.max(m, c.resize(reg, (m.shape[1], m.shape[0]), interpolation=c.INTER_NEAREST))
+                    for yy, xx in keep:
+                        m[yy, xx] = 0
+                    if g is not None:
+                        c.subtract(m, g, m)   # the last word: nothing inside the painted mask is touched
+                    removed = m
+                    pts = c.findNonZero(m)
+                    if pts is not None:
+                        at = (pts[:, 0, 1], pts[:, 0, 0])
+                        if reverse is not None:
+                            with timed("turbo.reverse"):
+                                light = reverse_light(colour[1], colour[0], colour[2], at)
+                                if lights is None:
+                                    lights = np.zeros_like(colour[1])
+                                lights[at] = np.maximum(lights[at], light)
+                                if i == middle:
+                                    own = (at, light)    # already in the middle frame: not to be added twice
+                            step_count("turbo.reverse", "frames_with_trails", 1)
+                        a[at] = 0
+                if result is None:
+                    result = a.copy()
+                else:
+                    result = stack_max(result, a)
+            step_count("turbo.noise", f"level {noise}")
+            if removed is not None and pts is not None:
+                step_count("turbo.remove_and_stack", "frames_with_something_removed")
             if report:
                 report(i, removed, noise, log)
             if progress:
@@ -1240,6 +1279,14 @@ def main(argv=None):
                     help="also make the Removed Trails picture (one frame plus every trail) at this file")
     args = ap.parse_args(argv)
     c.setNumThreads(1)
+    info = {}
+
+    def tell():
+        # One line the app reads into the TURBO log. It must never cost a run anything.
+        try:
+            print("FASTPREVIEW_STATS " + json.dumps({**info, **snapshot()}), flush=True)
+        except Exception:
+            pass
     try:
         from modules.frame_list import read_manifest
         from modules.io_safe import robust_imwrite
@@ -1251,6 +1298,8 @@ def main(argv=None):
             old = find_workspace(args.folder)
             if old:
                 mask_path = os.path.join(old, "foreground_mask.png")
+        info.update(frames=len(frames), mask=os.path.exists(mask_path))
+        tell()                      # a run that is stopped still leaves what it was working on
         start = time.perf_counter()
 
         def progress(done, total):
@@ -1271,7 +1320,11 @@ def main(argv=None):
         else:
             out = os.path.join(ws, OUT_NAME)
             part = os.path.join(ws, "STC_fast_preview.part.jpg")
-        if not robust_imwrite(part, to_jpeg_ready(stack), [c.IMWRITE_JPEG_QUALITY, 95]):
+        info.update(width=int(stack.shape[1]), height=int(stack.shape[0]),
+                    bits=8 * stack.dtype.itemsize)
+        with timed("turbo.save"):
+            written = robust_imwrite(part, to_jpeg_ready(stack), [c.IMWRITE_JPEG_QUALITY, 95])
+        if not written:
             raise IOError("could not write the picture")
         os.replace(part, out)       # the real name only ever holds a complete picture
         if reverse is not None:
@@ -1284,10 +1337,13 @@ def main(argv=None):
                 os.replace(extra, args.reverse_as)
             except Exception as e:
                 print(f"turbo.reverse: the Removed Trails picture was not saved: {e}", flush=True)
+        tell()
         print(f"FASTPREVIEW_TIME {time.perf_counter() - start:.1f}", flush=True)
         print(f"FASTPREVIEW_DONE {out}", flush=True)
         return 0
     except Exception as e:
+        info["traceback"] = traceback.format_exc()
+        tell()
         print(f"FASTPREVIEW_ERROR {e}", flush=True)
         return 1
 

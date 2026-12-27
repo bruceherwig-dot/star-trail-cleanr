@@ -1028,6 +1028,10 @@ def main():
                              "cleaned frame just before it is written, so stars are short dashes "
                              "and a stack of the frames has no gaps (modules/gapfill.py). Off by "
                              "default; takes about 3-4 s a frame.")
+    parser.add_argument("--dev-skip-ai", action="store_true",
+                        help="DEVELOPER TEST ONLY: skip the AI detection entirely (empty mask for every "
+                             "frame) so only the second look, repair and write steps run. For timing a "
+                             "possible Turbo mode. The app never sets this.")
     parser.add_argument("--no-second-look", action="store_true",
                         help="Turn OFF the second look for long lines (for A/B tests only). It is on "
                              "for every clean: each frame is compared with the one before and after to "
@@ -2216,6 +2220,21 @@ def main():
         frame_segs = []
         frame_corners = []
         _crumb("DETECT", i + 1, len(frame_files_all), fp.name)
+        if getattr(args, "dev_skip_ai", False):
+            # DEVELOPER TEST ONLY (--dev-skip-ai): no AI detection at all. Every frame starts with an
+            # empty mask, so only the later steps (second look, repair, write) do any work. Used to
+            # time and judge a possible "Turbo" mode. Never set by the app.
+            star_dropped_all.append([])
+            edge_candidates_all.append(edge_cands)
+            masks_all.append(np.zeros((h, w), dtype=np.uint8))
+            raw_masks_all.append(np.zeros((h, w), dtype=np.uint8))
+            segs_all.append([])
+            corners_all.append([])
+            if dbg is not None:
+                dbg.update({"frame": fp.stem, "frame_idx": i, "is_neighbor": is_neighbor,
+                            "detect_skipped": "developer switch --dev-skip-ai"})
+            detect_infos.append(dbg)
+            continue
         _t0 = time.perf_counter()
         state = dp.detect_frame(model=model, image=frames_8bit_all[i],
                                 foreground_mask=fg_mask, frame_name=fp.stem,

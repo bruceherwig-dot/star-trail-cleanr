@@ -1346,6 +1346,58 @@ def fmt_estimate(seconds):
     return f"{m}m {s}s"
 
 
+def _read_exif_summary(folder):
+    """Return a dict of camera/lens/date/f-stop/ISO read from the first
+    image's EXIF, for the "Camera Info" block of the run summary. Every
+    field defaults to "Unknown" and any read failure is swallowed."""
+    from modules.io_safe import exif_tags as _exif_tags
+    from modules.frame_list import is_image_name
+    first = next(
+        (p for p in sorted(os.listdir(folder)) if is_image_name(p)),
+        None
+    )
+    fields = {
+        "camera": "Unknown",
+        "lens":   "Unknown",
+        "taken":  "Unknown",
+        "fstop":  "Unknown",
+        "iso":    "Unknown",
+    }
+    if first is None:
+        return fields
+    try:
+        # One reader for every format. A RAW carries its tags in the
+        # small preview picture inside it, which is why opening the RAW
+        # itself used to return nothing and print "Unknown" five times.
+        tag_map = sub_map = _exif_tags(os.path.join(folder, first))
+        if not tag_map:
+            return fields
+        make  = str(tag_map.get("Make",  "")).strip()
+        model = str(tag_map.get("Model", "")).strip()
+        if make or model:
+            if make and model.startswith(make):
+                fields["camera"] = model
+            else:
+                fields["camera"] = f"{make} {model}".strip() or "Unknown"
+        lens = str(sub_map.get("LensModel", "")).strip()
+        fields["lens"] = lens or "Unknown"
+        taken = (str(sub_map.get("DateTimeOriginal", "")).strip()
+                 or str(tag_map.get("DateTime", "")).strip())
+        fields["taken"] = taken or "Unknown"
+        fnum = sub_map.get("FNumber")
+        if fnum is not None:
+            try:
+                fields["fstop"] = f"f/{float(fnum):.1f}"
+            except Exception:
+                fields["fstop"] = str(fnum)
+        iso = sub_map.get("ISOSpeedRatings")
+        if iso is not None:
+            fields["iso"] = str(iso)
+    except Exception:
+        pass
+    return fields
+
+
 def _library_versions():
     """The versions of the outside libraries whose behaviour can change a RESULT,
     for the Star Log's technical block.
@@ -3430,7 +3482,8 @@ class FastPreviewThread(QThread):
     """Runs the Fast Preview worker (fast_preview.py) in its OWN process and reports
     progress. It only waits on that process, so the window never freezes and a crash in
     the worker cannot take the app down. The worker prints `FASTPREVIEW n/total` lines,
-    then `FASTPREVIEW_DONE <path>` or `FASTPREVIEW_ERROR <message>`."""
+    then `FASTPREVIEW_DONE <path>` or `FASTPREVIEW_ERROR <message>`, and
+    `FASTPREVIEW_STATS <json>` for the TURBO log."""
     progress = Signal(int, int)   # (frames done, total)
     done = Signal(str, str)       # (picture path, seconds taken)
     failed = Signal(str)          # (plain-English reason)
@@ -3446,6 +3499,8 @@ class FastPreviewThread(QThread):
             self._args += ["--reverse-as", reverse_as]
         self._proc = None
         self._stopped = False
+        self.stats = {}          # the worker's last FASTPREVIEW_STATS, for the TURBO log
+        self.output = []         # its last other lines, for the log of a failed run
 
     def stop(self):
         """Ask the worker process to quit (used when the window closes)."""
@@ -3474,7 +3529,16 @@ class FastPreviewThread(QThread):
             out_path, seconds, err, tail = "", "", "", []
             for line in self._proc.stdout:
                 line = line.strip()
+                if line.startswith("FASTPREVIEW_STATS "):
+                    try:
+                        import json
+                        self.stats = json.loads(line[len("FASTPREVIEW_STATS "):])
+                    except ValueError:
+                        pass
+                    continue
                 tail = (tail + [line])[-6:]
+                if not line.startswith("FASTPREVIEW"):
+                    self.output = (self.output + [line])[-30:]
                 if line.startswith("FASTPREVIEW_DONE "):
                     out_path = line[len("FASTPREVIEW_DONE "):]
                 elif line.startswith("FASTPREVIEW_TIME "):
@@ -8788,57 +8852,6 @@ class MainWindow(QMainWindow):
         overlap_val = 0.2
 
         # Read EXIF from the first image in the input folder.
-        def _read_exif_summary(folder):
-            """Return a dict of camera/lens/date/f-stop/ISO read from the first
-            image's EXIF, for the "Camera Info" block of the run summary. Every
-            field defaults to "Unknown" and any read failure is swallowed."""
-            from modules.io_safe import exif_tags as _exif_tags
-            from modules.frame_list import is_image_name
-            first = next(
-                (p for p in sorted(os.listdir(folder)) if is_image_name(p)),
-                None
-            )
-            fields = {
-                "camera": "Unknown",
-                "lens":   "Unknown",
-                "taken":  "Unknown",
-                "fstop":  "Unknown",
-                "iso":    "Unknown",
-            }
-            if first is None:
-                return fields
-            try:
-                # One reader for every format. A RAW carries its tags in the
-                # small preview picture inside it, which is why opening the RAW
-                # itself used to return nothing and print "Unknown" five times.
-                tag_map = sub_map = _exif_tags(os.path.join(folder, first))
-                if not tag_map:
-                    return fields
-                make  = str(tag_map.get("Make",  "")).strip()
-                model = str(tag_map.get("Model", "")).strip()
-                if make or model:
-                    if make and model.startswith(make):
-                        fields["camera"] = model
-                    else:
-                        fields["camera"] = f"{make} {model}".strip() or "Unknown"
-                lens = str(sub_map.get("LensModel", "")).strip()
-                fields["lens"] = lens or "Unknown"
-                taken = (str(sub_map.get("DateTimeOriginal", "")).strip()
-                         or str(tag_map.get("DateTime", "")).strip())
-                fields["taken"] = taken or "Unknown"
-                fnum = sub_map.get("FNumber")
-                if fnum is not None:
-                    try:
-                        fields["fstop"] = f"f/{float(fnum):.1f}"
-                    except Exception:
-                        fields["fstop"] = str(fnum)
-                iso = sub_map.get("ISOSpeedRatings")
-                if iso is not None:
-                    fields["iso"] = str(iso)
-            except Exception:
-                pass
-            return fields
-
         exif = _read_exif_summary(input_folder)
 
         lines = [
@@ -9106,6 +9119,9 @@ class MainWindow(QMainWindow):
             return
         self._fast_manifest = manifest
         self._fast_total = len(sel)
+        from datetime import datetime
+        self._fast_run = {"start": datetime.now(), "done": 0, "total": len(sel),
+                          "folder": folder, "output": output}
         self._run_btn.setEnabled(False)
         self._fast_btn.setStyleSheet(
             f"QPushButton {{ background-color: {BRAND_QUIT_RED}; color: white; font-size: 26px; "
@@ -9129,6 +9145,7 @@ class MainWindow(QMainWindow):
             th.wait(5000)
         self._fast_finish_ui()
         self._fast_drop_tmp()
+        self._write_turbo_log("Stopped by you. No picture was saved.")
         self._error_label.setText("TURBO stopped. Nothing was saved.")
 
     def _fast_finish_ui(self):
@@ -9144,6 +9161,8 @@ class MainWindow(QMainWindow):
 
     def _on_fast_progress(self, done, total):
         """Show how far TURBO is on the button itself (it is also the Stop button)."""
+        if getattr(self, "_fast_run", None):
+            self._fast_run["done"] = done
         self._fast_btn.setText(f"Stop ({done} of {total})")
 
     def _fast_drop_tmp(self):
@@ -9173,6 +9192,7 @@ class MainWindow(QMainWindow):
                 dest = self._ask_turbo_save_path(os.path.expanduser("~"), os.path.basename(dest))
                 if not dest:
                     self._fast_drop_tmp()
+                    self._write_turbo_log("Picture discarded: it could not be saved.", error=str(e))
                     self._error_label.setText("TURBO picture discarded. Nothing was saved.")
                     return
                 if not dest.lower().endswith((".jpg", ".jpeg")):
@@ -9203,8 +9223,45 @@ class MainWindow(QMainWindow):
                     except Exception as e2:
                         QMessageBox.warning(self, "Could not save the Removed Trails picture", str(e2))
         self._fast_drop_tmp()
+        self._write_turbo_log("Finished", pictures=[p for p in (dest, reverse) if p])
         self._update_open_btn_state()
         self._open_turbo_results(dest, reverse)
+
+    def _write_turbo_log(self, outcome, pictures=(), error=""):
+        """Save this TURBO run's log in <cleaned>/STC Extras (modules/turbo_log.py). Once per
+        run, and it never gets in the way: a folder that cannot be written to means no log."""
+        run, self._fast_run = getattr(self, "_fast_run", None), None
+        if not run:
+            return
+        try:
+            import platform as _platform
+            from datetime import datetime
+            from modules import turbo_log
+            from modules.workspace import output_workspace, archive_old_logs
+            try:
+                camera = _read_exif_summary(run["folder"])
+            except Exception:
+                camera = {}
+            th = getattr(self, "_fast_thread", None)
+            stats = getattr(th, "stats", {})
+            done = run["total"] if outcome == "Finished" else run["done"]
+            header = [("App version", f"Beta v{VERSION}"),
+                      ("Operating system", f"{_platform.system()} {_platform.release()}"),
+                      ("Hardware", f"{_platform.machine()}, {os.cpu_count()} cores")]
+            libs = _library_versions()
+            if libs:
+                header.append(("Libraries", libs))
+            lines = turbo_log.render(
+                start=run["start"], seconds=(datetime.now() - run["start"]).total_seconds(),
+                outcome=outcome, header=header, photo_folder=run["folder"],
+                output_folder=run["output"], camera=camera, done=done, total=run["total"],
+                stats=stats, pictures=pictures, error=error,
+                output=getattr(th, "output", []))
+            workspace = output_workspace(run["output"])
+            turbo_log.write(workspace, run["start"], lines)
+            archive_old_logs(workspace)
+        except Exception as e:
+            print(f"TURBO log not written: {e}", flush=True)
 
     def _open_turbo_results(self, picture, reverse):
         """Open the folder, then the reverse picture, then the star trail: a moment apart, so
@@ -9223,6 +9280,7 @@ class MainWindow(QMainWindow):
         """TURBO did not finish: say why, in plain words."""
         self._fast_finish_ui()
         self._fast_drop_tmp()
+        self._write_turbo_log("Did not finish", error=str(msg))
         low = str(msg).lower()
         if "sizes of input arguments do not match" in low:
             msg = ("Some photos in the folder are a different size from the rest, so they "
@@ -9660,6 +9718,9 @@ class TimelapsePanel(QWidget):
         self._out_path = None
         self._play_path = None             # a rendered timelapse the Play button can open
         self._render_cancelled = False
+        # A render can run for hours; without this a laptop sleeps and it sits there.
+        from modules.keep_awake import KeepAwake
+        self._keep_awake = KeepAwake()
 
         # Frames are loaded by _reload_frames() once the controls exist, so the
         # source (Cleaned / Original) dropdown can swap them on the fly.
@@ -10298,6 +10359,10 @@ class TimelapsePanel(QWidget):
         self._phase_text = "Rendering…"
         self._out_tail = []          # fresh output tail for this render
         self._render_started = time.time()
+        self._last_progress = self._render_started
+        self._frame_done = self._frame_total = 0
+        self._stall_logged = False
+        self._partial_line = ""
         self._spin_idx = 0
         if getattr(self, "_spin_timer", None) is None:
             self._spin_timer = QTimer(self)
@@ -10308,16 +10373,51 @@ class TimelapsePanel(QWidget):
         self._proc.setProcessChannelMode(QProcess.MergedChannels)
         self._proc.readyReadStandardOutput.connect(self._on_proc_output)
         self._proc.finished.connect(self._on_proc_finished)
+        self._proc.errorOccurred.connect(self._on_proc_error)
+        self._keep_awake.acquire()
         self._proc.start(sys.executable, pargs)
 
+    def _on_proc_error(self, error):
+        """A video worker that never STARTS sends no "finished" signal, so without
+        this the spinner counts up forever. Every other error does send one and is
+        handled there."""
+        if error == QProcess.FailedToStart:
+            self._out_tail = [f"the video worker did not start: {self._proc.errorString()}"]
+            self._on_proc_finished(-1, QProcess.CrashExit)
+
+    # No new frame for this long and the bar says so. It only warns: a slow drive
+    # or a huge frame can be slow and still finish, so nothing is stopped.
+    STALL_SECONDS = 300
+
     def _tick_spinner(self):
-        """Spinning glyph + counting-up elapsed timer to the left of the phase text."""
+        """Spinning glyph, what is happening (percent and frame count once the worker
+        reports them) and a counting-up timer. When no frame has arrived for
+        STALL_SECONDS it says so and notes it once in the Star Log."""
         chars = "|/-\\"
         self._spin_idx = (self._spin_idx + 1) % len(chars)
-        elapsed = int(time.time() - getattr(self, "_render_started", time.time()))
-        t = f"{elapsed // 60}m {elapsed % 60}s" if elapsed >= 60 else f"{elapsed}s"
-        self._bar.setFormat(
-            f"{chars[self._spin_idx]}  {getattr(self, '_phase_text', 'Rendering…')}  {t}")
+        now = time.time()
+        elapsed = int(now - getattr(self, "_render_started", now))
+        if elapsed >= 3600:
+            t = f"{elapsed // 3600}h {elapsed % 3600 // 60}m"
+        elif elapsed >= 60:
+            t = f"{elapsed // 60}m {elapsed % 60}s"
+        else:
+            t = f"{elapsed}s"
+        text = getattr(self, "_phase_text", "Rendering…")
+        done, total = getattr(self, "_frame_done", 0), getattr(self, "_frame_total", 0)
+        frames = f"  (frame {done} of {total})" if total else ""
+        quiet = now - getattr(self, "_last_progress", now)
+        if quiet >= self.STALL_SECONDS and not getattr(self, "_render_cancelled", False):
+            text = f"No progress for {int(quiet // 60)} minutes{frames}"
+            if not self._stall_logged:
+                self._stall_logged = True
+                _log_app_error("timelapse render has stopped moving",
+                               detail=f"no new frame for {int(quiet)}s{frames}; "
+                                      "last output:\n  "
+                                      + "\n  ".join(self._out_tail or ["(none)"]))
+        elif total:
+            text = f"{text}  {done * 100 // total}%{frames}"
+        self._bar.setFormat(f"{chars[self._spin_idx]}  {text}  {t}")
 
     def _say(self, msg):
         """Show an end-of-render message in the estimate line's slot (no extra row)."""
@@ -10338,11 +10438,17 @@ class TimelapsePanel(QWidget):
         # reason in the Star Log instead of a bare "didn't finish".
         self._out_tail = (getattr(self, "_out_tail", [])
                           + [l for l in data.splitlines() if l.strip()])[-15:]
-        for line in data.splitlines():
+        # Output arrives in arbitrary pieces: hold a half line until the rest of it
+        # comes, or "frame 252 of 600" could read as "of 6".
+        lines = (getattr(self, "_partial_line", "") + data).split("\n")
+        self._partial_line = lines.pop()
+        for line in lines:
             if line.startswith("TIMELAPSE_PROGRESS:"):
                 try:
                     i, n = line.split(":", 1)[1].strip().split("/")
-                    self._bar.setValue(int(int(i) * 100 / max(1, int(n))))
+                    self._frame_done, self._frame_total = int(i), max(1, int(n))
+                    self._last_progress = time.time()
+                    self._bar.setValue(self._frame_done * 100 // self._frame_total)
                 except Exception:
                     pass
 
@@ -10357,6 +10463,7 @@ class TimelapsePanel(QWidget):
         """
         if getattr(self, "_spin_timer", None) is not None:
             self._spin_timer.stop()          # stop the spinner/timer before final status
+        self._keep_awake.release()           # render over -- the machine may sleep again
         self._render_btn.setText("Create Timelapse")
         self._render_btn.setEnabled(True)
         self._set_options_enabled(True)
@@ -10403,6 +10510,7 @@ class TimelapsePanel(QWidget):
                 pass
             self._proc.kill()
             self._proc.waitForFinished(2000)
+            self._keep_awake.release()       # "finished" was unhooked above
             self._remove_partial()
 
 

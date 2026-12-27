@@ -32,7 +32,8 @@ ARCHIVE_NAME = "Archive"               # older logs are tucked here to keep the 
 _LOG_PATTERNS = ("run_log_*.jsonl",
                  "star_log_*.txt",
                  "star_trail_cleanr_log_*.txt",   # legacy name; kept so old logs still tidy up
-                 "run_summary_*.txt")
+                 "run_summary_*.txt",
+                 "turbo_log_*.txt")      # its own name, so TURBO never pushes a DEEP CLEAN log away
 
 
 def output_workspace(output_folder, create=False):

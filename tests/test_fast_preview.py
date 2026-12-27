@@ -447,3 +447,12 @@ def test_the_still_reading_flag_clears_only_for_the_current_folder_load():
         assert w._step4_loading is False
     finally:
         qt_offscreen.join_qt_threads(w, app)
+
+
+def test_a_star_sized_dash_is_left_on_a_noisy_photo():
+    import fast_preview as fp
+    star_sized, dash = [0, 0, 36, 0, 4], [0, 0, 66, 0, 4]     # 30 and 60 px pieces
+    assert fp.longer_than_stars([star_sized, dash], 30.0) == [dash]
+    # Stars too short to matter, or not measurable: nothing is held back.
+    assert fp.longer_than_stars([star_sized, dash], 8.0) == [star_sized, dash]
+    assert fp.longer_than_stars([star_sized, dash], None) == [star_sized, dash]

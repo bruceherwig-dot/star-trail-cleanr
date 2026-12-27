@@ -1,4 +1,4 @@
-"""Keep the machine awake during a cleaning run.
+"""Keep the machine awake during a long job (a cleaning run, a timelapse render).
 
 A long run must not be interrupted by system idle sleep. A laptop on battery will
 otherwise sleep mid-run and freeze the job for as long as it stays asleep (a real
@@ -31,7 +31,13 @@ _ES_SYSTEM_REQUIRED = 0x00000001
 class KeepAwake:
     """Hold a system keep-awake assertion across a run. Idempotent and
     exception-safe: acquire()/release() can be called any number of times and in
-    any order without raising."""
+    any order without raising.
+
+    Several jobs can hold one at once (a timelapse rendering while a run cleans).
+    macOS and Linux give each its own helper program. Windows has ONE flag per
+    thread, so the holders are counted and only the last release clears it."""
+
+    _win_holders = 0
 
     def __init__(self):
         self._proc = None          # macOS / Linux: the helper subprocess
@@ -53,6 +59,7 @@ class KeepAwake:
                 ctypes.windll.kernel32.SetThreadExecutionState(
                     _ES_CONTINUOUS | _ES_SYSTEM_REQUIRED)
                 self._win_active = True
+                KeepAwake._win_holders += 1
             else:
                 self._proc = subprocess.Popen(
                     ["systemd-inhibit", "--what=idle:sleep",
@@ -76,12 +83,14 @@ class KeepAwake:
                     pass
                 self._proc = None
             if self._win_active:
+                KeepAwake._win_holders = max(0, KeepAwake._win_holders - 1)
+            if self._win_active and not KeepAwake._win_holders:
                 try:
                     import ctypes
                     ctypes.windll.kernel32.SetThreadExecutionState(_ES_CONTINUOUS)
                 except Exception:
                     pass
-                self._win_active = False
+            self._win_active = False
         finally:
             self._active = False
 
