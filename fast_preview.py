@@ -912,6 +912,99 @@ def reverse_light(frame, before, after, at):
     return f - np.minimum(f, np.maximum(before[at], after[at]))
 
 
+# ---- A bright streak longer than any star is a trail ----
+# In one photo a star only gets so long: as far as the sky turns while the shutter is open. A
+# very bright, thin streak twice as long than that cannot be a star, so it needs no
+# partner and no line search. Only its bright centre is measured: the soft glow around it
+# would make it look like a fat blob.
+DASH_LEVELS = ((40, 8), (70, 14))   # (lowest level, times the noise level) for the bright centre
+DASH_STARS = 2                      # times the longest star
+DASH_MIN = 32                       # never shorter than this, pixels
+DASH_WIDE = 6                       # widest bright centre, half-size pixels
+
+
+def star_sizes(gray, ground_mask):
+    """The length of every small bright thing in one photo's sky: nearly all of them are stars."""
+    d = c.subtract(gray, c.blur(gray, (31, 31)))
+    if ground_mask is not None:
+        d[c.dilate(ground_mask, np.ones((41, 41), np.uint8)) > 0] = 0
+    level = max(20, 3 * int(np.percentile(d[::11, ::11], 95)))
+    contours, _ = c.findContours(c.compare(d, level, c.CMP_GT), c.RETR_EXTERNAL, c.CHAIN_APPROX_SIMPLE)
+    sizes = []
+    for shape in contours:
+        if len(shape) >= 3:
+            long, wide = sorted(c.minAreaRect(shape)[1], reverse=True)
+            if wide <= 13:
+                sizes.append(long + 1)
+    return sizes
+
+
+def star_length(frames, ground_mask):
+    """The longest a star gets in one photo of this folder, in pixels, or None if it cannot be
+    measured. Measured on the stars themselves in three photos across the night: the length 99
+    in 100 of them stay under (the very longest things are planes and branches). How far the sky
+    moves between photos is read too, and the longer answer wins, so grain cannot shorten it."""
+    n = len(frames)
+    sizes, moves = [], []
+    for i in sorted({max(1, min(n - 2, int(n * f))) for f in (.25, .5, .75)}):
+        before, photo, after = [load(frames[k])[1] for k in (i - 1, i, i + 1)]
+        sizes += star_sizes(photo, ground_mask)
+        if ground_mask is not None:
+            before, after = [c.subtract(im, ground_mask) for im in (before, after)]
+        h, w = before.shape
+        if min(h, w) < 768 or after.shape != before.shape:
+            continue
+        window = c.createHanningWindow((768, 768), c.CV_32F)
+        for y in np.unique(np.linspace(0, h - 768, 4).astype(int)):
+            for x in np.unique(np.linspace(0, w - 768, 6).astype(int)):
+                a, z = [np.clip(t - c.blur(t, (31, 31)) - 8, 0, 40) for t in
+                        (im[y:y + 768, x:x + 768].astype(np.float32) for im in (before, after))]
+                if np.count_nonzero(a) < 200 or np.count_nonzero(z) < 200:
+                    continue
+                (dx, dy), response = c.phaseCorrelate(a, z, window)
+                moved = np.hypot(dx, dy) / 2
+                # No movement at all is ground or a lamp, not sky: it must not count.
+                if response > .05 and moved >= .4:
+                    moves.append(moved)
+    if len(sizes) < 200:
+        return None
+    longest = float(np.percentile(sizes, 99))
+    if len(moves) >= 8:
+        longest = max(longest, float(np.percentile(moves, 95)))
+    return longest
+
+
+def bright_dashes(r, t, longest_star):
+    """Track entries for the bright, thin streaks in `r` (half size: this frame minus the
+    brighter of its neighbours) that are much longer than `longest_star` pixels."""
+    shortest = max(DASH_MIN, DASH_STARS * (longest_star or 0)) / 2
+    found, centres = [], []
+    for floor, times in DASH_LEVELS:
+        bright = c.compare(r, max(floor, times * t), c.CMP_GT)
+        if c.countNonZero(bright) > 35000:
+            continue
+        contours, _ = c.findContours(bright, c.RETR_EXTERNAL, c.CHAIN_APPROX_SIMPLE)
+        for shape in contours:
+            if max(c.boundingRect(shape)[2:]) < shortest * .7:
+                continue
+            (cx, cy), (long, wide), angle = c.minAreaRect(shape)
+            if wide > long:
+                long, wide, angle = wide, long, angle + 90
+            if long < shortest or wide > DASH_WIDE or long < 3 * wide:
+                continue
+            if c.contourArea(shape) < .5 * long * wide:     # ragged, or only an outline
+                continue
+            if any(np.hypot(cx - x, cy - y) < 10 for x, y in centres):
+                continue
+            centres.append((cx, cy))
+            u = np.array([np.cos(np.radians(angle)), np.sin(np.radians(angle))])
+            centre = np.array([cx, cy]) * 2 + .5
+            reach = (long + 4) * u
+            found.append([*(centre - reach).round().astype(int).tolist(),
+                          *(centre + reach).round().astype(int).tolist(), int(min(11, wide + 6))])
+    return found
+
+
 def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=False, reverse=None):
     """Stack `frames` (ordered paths) with the single-frame lines taken out. Returns
     the stack at the frames' own depth. `progress(done, total)` is called per frame.
@@ -925,6 +1018,9 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
         raise ValueError("need at least 3 frames")
     first = load(frames[0])
     g, gm = ground(mask_path, first[3].shape)
+    with timed("turbo.star_length"):
+        longest_star = star_length(frames, g)
+    step_count("turbo.star_length", "unknown" if longest_star is None else f"{longest_star:.0f} px")
     workers = max(2, min(4, os.cpu_count() or 2))
     window = workers + 2
     cache = {}
@@ -974,6 +1070,16 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
 
         tracks = [q for q in tracks if passes(q)]
         short = [q for q in short if passes(q)]
+        with timed("turbo.bright_dash"):
+            dashes = [q for q in bright_dashes(o, t, longest_star) if passes(q)]
+        step_count("turbo.bright_dash", "found", len(dashes))
+        for q in dashes:
+            note(log, 'added: bright streak longer than any star', q)
+        # Without a star length to judge by, a dash has to have a partner like any short piece.
+        if longest_star is None:
+            short += dashes
+        else:
+            tracks += dashes
         reg, _shapes = bright_regions(o)
         if reg is not None and gm is not None:
             reg = c.subtract(reg, gm)       # never inside the painted foreground

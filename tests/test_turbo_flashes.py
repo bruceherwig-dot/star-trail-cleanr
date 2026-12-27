@@ -9,6 +9,8 @@ import numpy as np
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 
+import fast_preview as fp  # noqa: E402
+
 
 def _sky(seed=1):
     return np.random.RandomState(seed).randint(8, 16, size=(800, 1200, 3)).astype(np.uint8)
@@ -87,6 +89,67 @@ def test_thin_streaks_are_not_flashes():
     for i in range(8):
         cv2.line(streaks, (150 + i * 60, 200 + i * 20), (150 + i * 60, 214 + i * 20), (20, 20, 220), 1)
     assert fp.red_planes(_sky(2), streaks, _sky(4), None) == []
+
+
+def _half_diff(*lines):
+    r = np.zeros((600, 800), np.uint8)
+    for x, y, X, Y, level, wide in lines:
+        cv2.line(r, (x, y), (X, Y), level, wide)
+    return r
+
+
+def test_a_glowing_dash_longer_than_any_star_is_found():
+    r = _half_diff((200, 300, 240, 280, 30, 21), (200, 300, 240, 280, 160, 3))   # glow, then centre
+    found = fp.bright_dashes(r, 4, 1.0)
+    assert len(found) == 1, found
+    x, y, X, Y, radius = found[0]
+    assert abs((x + X) / 2 - 440) <= 4 and abs((y + Y) / 2 - 580) <= 4 and 6 <= radius <= 11
+
+
+def test_a_dash_no_longer_than_a_few_stars_is_left_alone():
+    r = _half_diff((200, 300, 240, 280, 160, 3))                  # about 90 pixels full size
+    assert fp.bright_dashes(r, 4, 55.0) == []                     # stars 55 long: could be one
+    assert len(fp.bright_dashes(r, 4, 20.0)) == 1
+
+
+def test_dots_faint_streaks_and_blobs_are_not_dashes():
+    r = _half_diff((100, 100, 104, 100, 200, 3),                  # a star dot
+                   (200, 200, 260, 200, 30, 3),                   # faint streak
+                   (400, 400, 440, 400, 200, 25))                 # a fat bright blob
+    assert fp.bright_dashes(r, 4, 1.0) == []
+
+
+def test_the_star_length_is_read_from_how_far_the_sky_moves(tmp_path=None):
+    import tempfile
+    rng = np.random.default_rng(5)
+    with tempfile.TemporaryDirectory() as folder:
+        stars = rng.integers(0, [2000, 1400], (4000, 2))
+        frames = []
+        for i in range(8):
+            img = np.full((1200, 1700), 20, np.uint8)
+            for x, y in stars:
+                cv2.circle(img, (int(x) - 6 * i, int(y)), 2, 220, -1)
+            frames.append(str(Path(folder) / f"{i:03d}.png"))
+            cv2.imwrite(frames[-1], img)
+        length = fp.star_length(frames, None)
+        assert length is not None and 5 <= length <= 11, length      # dots 6 wide; some touch
+        blank = str(Path(folder) / "blank.png")
+        cv2.imwrite(blank, np.full((1200, 1700), 20, np.uint8))
+        assert fp.star_length([blank] * 8, None) is None          # nothing to measure
+
+
+def test_long_stars_are_measured_on_the_stars_themselves():
+    import tempfile
+    rng = np.random.default_rng(7)
+    img = np.full((1200, 1700), 20, np.uint8)
+    for x, y in rng.integers(20, [1650, 1150], (600, 2)):
+        cv2.line(img, (int(x), int(y)), (int(x) + 24, int(y) + 8), 220, 3)    # 25 pixel stars
+    cv2.line(img, (100, 100), (900, 400), 255, 3)                              # one plane
+    with tempfile.TemporaryDirectory() as folder:
+        path = str(Path(folder) / "long.png")
+        cv2.imwrite(path, img)
+        length = fp.star_length([path] * 6, None)        # nothing moves: the photos alone decide
+    assert length is not None and 24 <= length <= 60, length
 
 
 def _grey_sky():
