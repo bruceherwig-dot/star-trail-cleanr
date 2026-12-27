@@ -137,6 +137,12 @@ def note(log,rule,line):
         log.append((rule,*(int(round(float(v))) for v in line[:4])))
 
 
+# On a quiet night a candidate line is dropped when the picture around its middle moves a lot between
+# the frames either side (branches, water). A star-rich sky moves like that too, so a long line, which
+# scenery does not fake, skips that check.
+LONG_LINE = 300             # half-size pixels
+
+
 def verify(a,b,d,t,o,ls,dots,log=None):
     tracks=[]
     for ii,l in enumerate(ls[:100]+dots):
@@ -169,7 +175,7 @@ def verify(a,b,d,t,o,ls,dots,log=None):
                 continue
         # Persistent edges and surfaces can move in the breeze or catch light.
         if t>=11 and np.ptp(np.median(base,axis=1))>t:note(log,'background has an edge or surface',l);continue
-        if t==2 and c.countNonZero(c.compare(o[max(0,y-60):y+60,max(0,x-60):x+60],2,1))<6000:
+        if t==2 and L<LONG_LINE and c.countNonZero(c.compare(o[max(0,y-60):y+60,max(0,x-60):x+60],2,1))<6000:
             if np.median(np.ptp(base,axis=0))>15:note(log,'background changes across the line',l);continue
             # Large amounts of motion adjacent to a candidate indicate moving scenery
             patch=np.s_[max(0,2*y-80):2*y+80,max(0,2*x-80):2*x+80]

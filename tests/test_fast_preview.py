@@ -456,3 +456,31 @@ def test_a_star_sized_dash_is_left_on_a_noisy_photo():
     # Stars too short to matter, or not measurable: nothing is held back.
     assert fp.longer_than_stars([star_sized, dash], 8.0) == [star_sized, dash]
     assert fp.longer_than_stars([star_sized, dash], None) == [star_sized, dash]
+
+
+def test_a_long_dashed_line_survives_a_sky_full_of_moving_stars():
+    import cv2
+    import numpy as np
+    import fast_preview as fp
+    rng = np.random.default_rng(1)
+
+    def sky(shift):
+        im = np.zeros((600, 900), np.uint8) + 20
+        r = np.random.default_rng(2)
+        for x, y in zip(r.integers(20, 870, 2500), r.integers(20, 580, 2500)):
+            cv2.circle(im, (int(x) + shift, int(y)), 2, 120, -1)
+        return im
+    before, here, after = sky(0), sky(6), sky(12)
+    for x in range(60, 840, 30):
+        cv2.line(here, (x, 300), (x + 20, 300), 90, 3)
+    a, b, d = [cv2.GaussianBlur(f, (3, 3), 0) for f in (before, here, after)]
+    line = np.array([60., 300., 840., 300.])
+    log = []
+    assert fp.verify(a, b, d, 2, np.zeros_like(a), [line], [], log), log
+    was, fp.LONG_LINE = fp.LONG_LINE, 10 ** 9
+    try:                                            # without the exemption the stars veto it
+        log = []
+        assert not fp.verify(a, b, d, 2, np.zeros_like(a), [line], [], log)
+        assert log[0][0] == 'too much movement around it', log
+    finally:
+        fp.LONG_LINE = was
