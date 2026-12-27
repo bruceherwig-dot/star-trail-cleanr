@@ -2,6 +2,18 @@
 
 ---
 
+## v3.33-beta
+Timelapse keeps your computer awake and shows how far along it is. TURBO leaves fewer stars removed on noisy photos and writes a log. The Mac download is easier to install.
+
+- **Fixed: a long timelapse could stall when the computer went to sleep.** The computer now stays awake while it renders.
+- **New: the timelapse bar shows the percent and the frame count,** and tells you if no new frame has arrived for 5 minutes. If the video maker cannot start, you now see that it failed.
+- **Fixed: on noisy photos, TURBO could remove stars as if they were short dashes.** A short dash now has to be clearly longer than your stars.
+- **New: every TURBO run saves a log in the STC Extras folder.** Send it if TURBO misses a trail or runs slowly.
+- **Mac: the download opens as a drag-to-Applications window,** and the Open Me First notes now say what to do if there is no Open Anyway button.
+- **Smoke tests:** 1,248 passing.
+
+---
+
 ## v3.32-beta
 TURBO saves into your cleaned folder, shows you the results, and no longer removes close bright stars.
 
