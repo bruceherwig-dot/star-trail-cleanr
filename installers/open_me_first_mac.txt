@@ -14,4 +14,24 @@ security warning the first time. This is normal and safe. To open it:
 6. Enter your password or use Touch ID, then click Open Anyway again.
 
 You only do this once. After that it opens normally.
+
+
+NO OPEN ANYWAY BUTTON?
+
+The button only stays for about an hour. Double-click the app in your
+Applications folder again, then go straight back to Privacy & Security.
+Never click Move to Trash.
+
+
+STILL BLOCKED? USE TERMINAL
+
+1. Make sure the app is in your Applications folder.
+2. Open Terminal (in Applications, then Utilities).
+3. Copy this whole line, paste it into Terminal, and press Return:
+
+xattr -dr com.apple.quarantine /Applications/StarTrailCleanR.app
+
+4. Nothing will appear to happen. That is normal.
+5. Open Star Trail CleanR as usual.
+
 Questions: bruceherwig+startrailcleanr@gmail.com

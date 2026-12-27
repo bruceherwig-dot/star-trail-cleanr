@@ -106,26 +106,23 @@ jobs:
         # runs. It cost a v2.91 release attempt on 2026-08-26 with everything
         # else already green -- the app had built and its tests had passed, and
         # the run died wrapping it. Three attempts with a pause between, and the
-        # stage folder rebuilt each time so a half-written image cannot poison
-        # the retry.
+        # half-written image removed each time so it cannot poison the retry.
         run: |
+          # dmgbuild lays out the window (background, icon positions) without
+          # driving Finder. Settings: installers/dmg/settings.py. It copies the
+          # app with ditto, which keeps the signature.
+          pip install dmgbuild==2.0.0
           for attempt in 1 2 3; do
-            rm -rf dmg_stage "StarTrailCleanR-Mac-AppleSilicon.dmg"
-            mkdir dmg_stage
-            ditto dist/StarTrailCleanR.app dmg_stage/StarTrailCleanR.app
-            ln -s /Applications dmg_stage/Applications
-            cp "installers/open_me_first_mac.txt" "dmg_stage/Open Me First.txt"
-            if hdiutil create -volname "Star Trail CleanR" \
-                 -srcfolder dmg_stage \
-                 -ov -format UDZO \
+            rm -f "StarTrailCleanR-Mac-AppleSilicon.dmg"
+            if dmgbuild -s installers/dmg/settings.py "Star Trail CleanR" \
                  "StarTrailCleanR-Mac-AppleSilicon.dmg"; then
               echo "DMG built on attempt $attempt"
               exit 0
             fi
-            echo "hdiutil failed on attempt $attempt; waiting before retry"
+            echo "dmgbuild failed on attempt $attempt; waiting before retry"
             sleep 20
           done
-          echo "hdiutil failed three times - this is not the usual transient"
+          echo "dmgbuild failed three times - this is not the usual transient"
           exit 1
       - name: Signature gate
         # Opens the FINISHED disk image -- the file a user downloads -- and
@@ -198,26 +195,23 @@ jobs:
         # runs. It cost a v2.91 release attempt on 2026-08-26 with everything
         # else already green -- the app had built and its tests had passed, and
         # the run died wrapping it. Three attempts with a pause between, and the
-        # stage folder rebuilt each time so a half-written image cannot poison
-        # the retry.
+        # half-written image removed each time so it cannot poison the retry.
         run: |
+          # dmgbuild lays out the window (background, icon positions) without
+          # driving Finder. Settings: installers/dmg/settings.py. It copies the
+          # app with ditto, which keeps the signature.
+          pip install dmgbuild==2.0.0
           for attempt in 1 2 3; do
-            rm -rf dmg_stage "StarTrailCleanR-Mac-Intel.dmg"
-            mkdir dmg_stage
-            ditto dist/StarTrailCleanR.app dmg_stage/StarTrailCleanR.app
-            ln -s /Applications dmg_stage/Applications
-            cp "installers/open_me_first_mac.txt" "dmg_stage/Open Me First.txt"
-            if hdiutil create -volname "Star Trail CleanR" \
-                 -srcfolder dmg_stage \
-                 -ov -format UDZO \
+            rm -f "StarTrailCleanR-Mac-Intel.dmg"
+            if dmgbuild -s installers/dmg/settings.py "Star Trail CleanR" \
                  "StarTrailCleanR-Mac-Intel.dmg"; then
               echo "DMG built on attempt $attempt"
               exit 0
             fi
-            echo "hdiutil failed on attempt $attempt; waiting before retry"
+            echo "dmgbuild failed on attempt $attempt; waiting before retry"
             sleep 20
           done
-          echo "hdiutil failed three times - this is not the usual transient"
+          echo "dmgbuild failed three times - this is not the usual transient"
           exit 1
       - name: Signature gate
         # Same gate as the Apple Silicon job: the app inside the finished disk
@@ -451,6 +445,7 @@ jobs:
 
             **Mac**
             - **Apple Silicon (M1/M2/M3/M4)**: StarTrailCleanR-Mac-AppleSilicon.dmg, double-click to mount, then drag StarTrailCleanR into your Applications folder. The first time you open it, macOS shows a security warning because the app is not yet notarized. To open it: click Done, then go to System Settings, then Privacy & Security, scroll down, and click "Open Anyway". The disk image includes an "Open Me First.txt" with these exact steps.
+            - **No "Open Anyway" button, or still blocked?** The button only stays for about an hour, so try opening the app again first. If it still won't open, open Terminal (in Applications, then Utilities), paste this line and press Return, then open the app as usual: `xattr -dr com.apple.quarantine /Applications/StarTrailCleanR.app`
             - **Intel (older Macs)**: StarTrailCleanR-Mac-Intel.dmg, same steps. Slower than Apple Silicon (no built-in GPU acceleration) but functional.
 
             **Windows**
