@@ -1,4 +1,4 @@
-"""Reverse Star Trail: the middle frame with every trail TURBO found drawn back on."""
+"""Removed Trails picture: the middle frame with every trail TURBO found drawn back on."""
 import sys
 import tempfile
 from pathlib import Path
@@ -10,7 +10,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tests"))
 
-from test_fast_preview import _night, _keep_turbo_save_dir, _window_for_done_tests
+from test_fast_preview import _night
 
 
 def test_the_trail_is_drawn_on_the_middle_frame_and_the_stack_is_unchanged():
@@ -51,24 +51,9 @@ def test_the_name_never_overwrites():
     import star_trail_cleanr as S
     with tempfile.TemporaryDirectory() as tmp:
         turbo = str(Path(tmp, "night_TURBO.jpg"))
-        assert S._reverse_name(turbo).endswith("night_TURBO_REVERSE.jpg")
-        Path(tmp, "night_TURBO_REVERSE.jpg").write_bytes(b"x")
-        assert S._reverse_name(turbo).endswith("night_TURBO_REVERSE_2.jpg")
-
-
-def test_saving_turbo_saves_the_reverse_beside_it():
-    import qt_offscreen
-    with _keep_turbo_save_dir():
-        S, app, w, tmp = _window_for_done_tests()
-        try:
-            (tmp / "REVERSE.jpg").write_bytes(b"reverse")
-            dest = Path(tempfile.mkdtemp()) / "night_TURBO.jpg"
-            w._ask_turbo_save_path = lambda start, name: str(dest)
-            w._on_fast_done(str(tmp / "TURBO.jpg"), "5")
-            beside = dest.with_name("night_TURBO_REVERSE.jpg")
-            assert beside.read_bytes() == b"reverse" and w._fast_reverse_saved == str(beside)
-        finally:
-            qt_offscreen.join_qt_threads(w, app)
+        assert S._removed_name(turbo).endswith("night_TURBO_REMOVED.jpg")
+        Path(tmp, "night_TURBO_REMOVED.jpg").write_bytes(b"x")
+        assert S._removed_name(turbo).endswith("night_TURBO_REMOVED_2.jpg")
 
 
 def test_every_turbo_run_makes_one_with_no_setting():

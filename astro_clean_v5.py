@@ -203,7 +203,7 @@ def _raw_labeled_from_state(state, h, w):
             raw[rz > 0] = label_id
     return raw
 from modules.io_safe import robust_imread, robust_imread_diag, robust_imwrite, is_single_channel
-from modules.frame_list import dedupe_frames, natural_key, IMAGE_EXTS, RAW_EXTS
+from modules.frame_list import dedupe_frames, natural_key, IMAGE_EXTS, RAW_EXTS, is_turbo_picture
 from modules.workspace import WORKSPACE_NAME   # the run-artifact folder (in the output folder)
 
 
@@ -513,7 +513,8 @@ def load_frame_files(frame_dir: Path, start: int, batch: int,
     Note: this helper is the no-neighbor variant; the actual run uses
     load_with_neighbors so repair can see one frame on each side.
     """
-    files = sorted((p for p in frame_dir.iterdir() if p.suffix.lower() in IMAGE_EXTS),
+    files = sorted((p for p in frame_dir.iterdir()
+                    if p.suffix.lower() in IMAGE_EXTS and not is_turbo_picture(p.name)),
                    key=natural_key)
     # Drop twins (JPG/TIFF/RAW of the same frame) on the FULL list before
     # slicing, so frame indices match the GUI's (which dedups the same way,
@@ -528,7 +529,8 @@ def list_sequence_files(frame_dir: Path, prefer_raw: bool = True, ordered_files=
     else the sorted, de-twinned folder listing (same rule as the batch plan)."""
     if ordered_files is not None:
         return [Path(p) for p in ordered_files]
-    all_sorted = sorted((p for p in frame_dir.iterdir() if p.suffix.lower() in IMAGE_EXTS),
+    all_sorted = sorted((p for p in frame_dir.iterdir()
+                    if p.suffix.lower() in IMAGE_EXTS and not is_turbo_picture(p.name)),
                         key=natural_key)
     # Drop twins on the FULL list before slicing/indexing, so frame numbers
     # match the GUI's batch plan (which dedups identically, same preference, up front).

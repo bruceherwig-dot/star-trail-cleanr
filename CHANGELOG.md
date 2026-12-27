@@ -2,6 +2,18 @@
 
 ---
 
+## v3.32-beta
+TURBO saves into your cleaned folder, shows you the results, and no longer removes close bright stars.
+
+- **Changed: TURBO saves both pictures into the "cleaned" output folder, with the date in the file name.** There is no Save As window or finished pop-up. The folder, the Removed Trails picture and your star trail open on their own, and Open Cleaned Folder lights up.
+- **Changed: the "reverse star trail" is now called Removed Trails.**
+- **New: TURBO pictures are never counted as frames.** Later cleans, star trails and time-lapses skip them.
+- **Fixed: bright stars sitting close together could be removed as if they were one long dash.** A streak that is in the same place, moved with the sky, in the photos before and after is now left alone.
+- **Fixed: TURBO now never changes anything inside your painted foreground mask.**
+- **Smoke tests:** 1,238 passing.
+
+---
+
 ## v3.31-beta
 TURBO catches short bright dashes it used to leave behind.
 

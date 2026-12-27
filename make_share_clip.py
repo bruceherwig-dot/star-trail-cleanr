@@ -223,7 +223,8 @@ def _list_frames_matched(original_dir, cleaned_dir):
     exts = tuple(IMAGE_EXTS)
     for f in os.listdir(original_dir):
         stem, ext = os.path.splitext(f)
-        if ext.lower() not in exts or not os.path.isfile(os.path.join(original_dir, f)):
+        if (ext.lower() not in exts or not is_image_name(f)
+                or not os.path.isfile(os.path.join(original_dir, f))):
             continue
         by_stem.setdefault(stem, []).append(f)
     names, unmatched = [], []
@@ -1095,7 +1096,8 @@ def make_red_trail_map(original_dir, out_path=None, masks_dir=None,
 
     names = sorted(
         [f for f in os.listdir(original_dir)
-         if os.path.splitext(f)[1].lower() in exts and os.path.isfile(os.path.join(original_dir, f))],
+         if os.path.splitext(f)[1].lower() in exts and is_image_name(f)
+         and os.path.isfile(os.path.join(original_dir, f))],
         key=natural_key,
     )
     end = len(names) - SKIP_LAST

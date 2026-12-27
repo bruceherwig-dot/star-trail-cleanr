@@ -211,16 +211,6 @@ def test_save_as_writes_exactly_the_chosen_file_and_nothing_else():
         assert not (td / "cleaned").exists(), "nothing is created in the output folder"
 
 
-def test_the_save_place_may_not_be_the_photo_or_cleaned_folder():
-    import star_trail_cleanr as S
-    photos, cleaned, other = "/data/night", "/data/night/cleaned", "/data/pictures"
-    problem = S.MainWindow._turbo_save_problem
-    assert problem(photos + "/x_TURBO.jpg", photos, cleaned)
-    assert problem(cleaned + "/x_TURBO.jpg", photos, cleaned)
-    assert not problem(other + "/x_TURBO.jpg", photos, cleaned)
-    assert not problem("/data/x_TURBO.jpg", photos, cleaned), "the folder holding the night is fine"
-
-
 def test_show_in_finder_selects_the_file_not_just_the_folder():
     import star_trail_cleanr as S
     calls = []
@@ -244,99 +234,101 @@ def _window_for_done_tests():
     w = S.MainWindow()
     w._fast_btn.setEnabled(False)
     w._fast_manifest = ""
-    w._fast_folder = "/data/night"
-    w._fast_output = "/data/night/cleaned"
+    night = Path(tempfile.mkdtemp()) / "night"
+    night.mkdir()
+    w._fast_folder = str(night)
+    w._fast_output = str(night / "cleaned")
+    w._output_input.setText(w._fast_output)
     tmp = Path(tempfile.mkdtemp(prefix="stc_turbo_"))
     (tmp / "TURBO.jpg").write_bytes(b"jpegdata")
     w._fast_tmp_dir = str(tmp)
-    w._show_fast_done_dialog = lambda dest, secs: setattr(w, "_shown", dest)
+    w._opened = []
+    w._open_turbo_results = lambda picture, reverse: w._opened.append((picture, reverse))
     return S, app, w, tmp
 
 
 class _keep_turbo_save_dir:
-    """These tests save into temporary folders; without this the app would REMEMBER one of them
-    as Bruce's TURBO save folder and open its Save As window there (2026-12-23)."""
+    """Kept for the tests that use it: TURBO no longer remembers a save folder."""
     def __enter__(self):
-        import star_trail_cleanr as S
-        self.S, self.old = S, S.SETTINGS.value("turbo_save_dir")
         return self
 
     def __exit__(self, *exc):
-        if self.old is None:
-            self.S.SETTINGS.remove("turbo_save_dir")
-        else:
-            self.S.SETTINGS.setValue("turbo_save_dir", self.old)
+        pass
 
 
-def _save_as_moves_body():
+def test_the_pictures_go_in_the_cleaned_folder_with_the_date():
+    import datetime
     import qt_offscreen
     S, app, w, tmp = _window_for_done_tests()
     try:
-        dest = Path(tempfile.mkdtemp()) / "night_TURBO.jpg"
-        w._ask_turbo_save_path = lambda start, name: str(dest)
+        (tmp / "REVERSE.jpg").write_bytes(b"reverse")
+        day = datetime.date.today().isoformat()
         w._on_fast_done(str(tmp / "TURBO.jpg"), "5")
-        assert dest.read_bytes() == b"jpegdata" and w._shown == str(dest)
+        cleaned = Path(w._fast_output)
+        names = sorted(p.name for p in cleaned.iterdir())
+        assert names == [f"night_TURBO_{day}.jpg", f"night_TURBO_REMOVED_{day}.jpg"], names
+        assert w._opened == [(str(cleaned / names[0]), str(cleaned / names[1]))]
+        assert w._setup_open_btn.isEnabled(), "Open Cleaned Folder lights up"
         assert not tmp.exists(), "the temporary folder must be gone"
     finally:
         qt_offscreen.join_qt_threads(w, app)
 
 
-def _cancelling_body():
-    import qt_offscreen
-    S, app, w, tmp = _window_for_done_tests()
-    try:
-        answers = iter([False, True])                         # first "Save It", then "Discard"
-        dest = Path(tempfile.mkdtemp()) / "night_TURBO.jpg"
-        asks = []
+def test_a_second_run_the_same_day_overwrites_nothing():
+    import star_trail_cleanr as S
+    with tempfile.TemporaryDirectory() as td:
+        first = S._turbo_names(td, "/x/night/", "2026-12-26")
+        Path(first[1]).write_bytes(b"x")                      # even if only one of the pair is there
+        second = S._turbo_names(td, "/x/night", "2026-12-26")
+        assert [Path(p).name for p in second] == ["night_TURBO_2026-12-26_2.jpg",
+                                                  "night_TURBO_REMOVED_2026-12-26_2.jpg"], second
 
-        def ask(start, name):
-            asks.append(1)
-            return "" if len(asks) == 1 else str(dest)        # cancel once, then choose a place
-        w._ask_turbo_save_path = ask
-        w._confirm_discard_turbo = lambda: next(answers)
+
+def test_no_photo_reader_takes_a_turbo_picture_for_a_frame():
+    import star_trail_cleanr as S
+    from modules import frame_list as F
+    ours = ["n_TURBO_2026-12-26.jpg", "n_TURBO_REMOVED_2026-12-26.jpg", "n_TURBO_2026-12-26_2.jpg",
+            "n_TURBO.jpg", "n_TURBO_REVERSE_2.JPG"]
+    theirs = ["turbo_0001.jpg", "IMG_1.jpg", "CAR_TURBO_1234.jpg", "RACE_TURBO_2025.jpg", "my_turbo_night.jpg", "n_TURBO_2026-12-26.tif"]
+    assert not any(F.is_image_name(n) for n in ours), ours
+    assert all(F.is_image_name(n) for n in theirs), theirs
+    with tempfile.TemporaryDirectory() as td:
+        for n in ours:
+            Path(td, n).write_bytes(b"x")
+        assert F.gather_frames(td) == [] and F.ordered_frame_list(td) == []
+        assert not S.folder_has_image_frames(td), "a TURBO-only cleaned folder has no frames"
+        Path(td, "IMG_1.jpg").write_bytes(b"x")
+        assert [Path(p).name for p in F.ordered_frame_list(td)] == ["IMG_1.jpg"]
+
+
+def test_a_removed_trails_picture_that_cannot_be_saved_is_offered_another_place():
+    import qt_offscreen
+    from PySide6.QtWidgets import QMessageBox
+    S, app, w, tmp = _window_for_done_tests()
+    real, publish = QMessageBox.warning, S._publish_file
+    QMessageBox.warning = staticmethod(lambda *a: None)
+    try:
+        (tmp / "REVERSE.jpg").write_bytes(b"removed")
+        other = Path(tempfile.mkdtemp()) / "elsewhere.jpg"
+        w._ask_turbo_save_path = lambda start, name: str(other)
+
+        def fail_once(src, dest):
+            if "_REMOVED_" in str(dest):
+                raise OSError("drive full")
+            publish(src, dest)
+        S._publish_file = fail_once
         w._on_fast_done(str(tmp / "TURBO.jpg"), "5")
-        assert len(asks) == 2 and dest.exists(), "choosing 'Save It' must ask again, then save"
-        S2, app2, w2, tmp2 = _window_for_done_tests()
-        try:
-            w2._ask_turbo_save_path = lambda start, name: ""
-            w2._confirm_discard_turbo = lambda: True
-            w2._on_fast_done(str(tmp2 / "TURBO.jpg"), "5")
-            assert not tmp2.exists() and "discarded" in w2._error_label.text().lower()
-        finally:
-            qt_offscreen.join_qt_threads(w2, app2)
+        assert other.read_bytes() == b"removed" and w._opened[0][1] == str(other)
     finally:
+        QMessageBox.warning, S._publish_file = real, publish
         qt_offscreen.join_qt_threads(w, app)
 
 
-def test_save_as_opens_only_after_the_picture_exists_and_moves_it():
-    with _keep_turbo_save_dir():
-        _save_as_moves_body()
-
-
-def test_cancelling_save_as_asks_before_discarding():
-    with _keep_turbo_save_dir():
-        _cancelling_body()
-
-
-def test_save_as_starts_on_the_desktop_unless_a_folder_is_remembered():
+def test_the_star_trail_opens_last_so_it_is_on_top():
     src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
-    block = src[src.index("def _choose_turbo_save_path"):src.index("def _run_fast_preview")]
-    assert 'os.path.expanduser("~/Desktop")' in block.split("while True")[0], "the Desktop is the first choice"
-
-
-def test_the_saved_picture_opens_by_itself_after_the_ready_panel_shows():
-    src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
-    block = src[src.index("def _show_fast_done_dialog"):src.index("def _on_fast_failed")]
-    shown = block.index("dlg.show()")
-    opened = block.index("QTimer.singleShot(400")
-    assert opened > shown and "QUrl.fromLocalFile(path)" in block[opened:], \
-        "the picture must open after the panel shows, so it lands on top"
-
-
-def test_the_ready_panel_says_how_many_frames_went_in():
-    src = (REPO / "star_trail_cleanr.py").read_text(encoding="utf-8")
-    block = src[src.index("def _show_fast_done_dialog"):src.index("def _on_fast_failed")]
-    assert 'getattr(self, "_fast_total"' in block and "frame{'s' if _n != 1 else ''}" in block
+    block = src[src.index("def _open_turbo_results"):src.index("def _on_fast_failed")]
+    assert block.index("_open_folder_in_file_manager") < block.index("show(reverse)") < block.index("show(picture)")
+    assert "singleShot(700" in block and "singleShot(1500" in block
 
 
 def _failed_run_body():
@@ -360,12 +352,12 @@ def _move_failure_body():
     try:
         blocker = Path(tempfile.mkdtemp()) / "afile"
         blocker.write_text("in the way")
+        w._fast_output = str(blocker / "sub")                 # the cleaned folder cannot be made
         good = Path(tempfile.mkdtemp()) / "night_TURBO.jpg"
-        picks = iter([str(blocker / "sub" / "night_TURBO.jpg"), str(good)])   # first one cannot work
-        w._ask_turbo_save_path = lambda start, name: next(picks)
+        w._ask_turbo_save_path = lambda start, name: str(good)
         w._on_fast_done(str(tmp / "TURBO.jpg"), "5")
         assert len(shown) == 1, "one warning for the place that failed"
-        assert good.read_bytes() == b"jpegdata", "the picture must survive a failed move and save on the retry"
+        assert good.read_bytes() == b"jpegdata", "the picture must survive and save elsewhere"
     finally:
         QMessageBox.warning = real
         qt_offscreen.join_qt_threads(w, app)
@@ -376,7 +368,7 @@ def test_a_failed_turbo_run_removes_its_temporary_folder():
         _failed_run_body()
 
 
-def test_a_failed_move_in_save_as_keeps_the_picture_and_asks_again():
+def test_a_cleaned_folder_that_cannot_be_written_keeps_the_picture():
     with _keep_turbo_save_dir():
         _move_failure_body()
 

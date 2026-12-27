@@ -356,14 +356,31 @@ def _publish_file(src, dest):
         raise
 
 
-def _reverse_name(turbo_path):
-    """Where the Reverse Star Trail goes: beside the TURBO picture with _REVERSE on the end,
-    numbered if that file is already there, so nothing is ever overwritten."""
+def _removed_name(turbo_path):
+    """Where the Removed Trails picture goes when the person had to pick the place: beside the
+    TURBO picture with _REMOVED on the end, numbered so nothing is overwritten."""
     stem = os.path.splitext(turbo_path)[0]
-    path, number = stem + "_REVERSE.jpg", 2
+    path, number = stem + "_REMOVED.jpg", 2
     while os.path.exists(path):
-        path, number = f"{stem}_REVERSE_{number}.jpg", number + 1
+        path, number = f"{stem}_REMOVED_{number}.jpg", number + 1
     return path
+
+
+def _turbo_names(output_folder, photo_folder, day=None):
+    """The two file names TURBO saves in the cleaned folder, ending in the date it ran:
+    <night>_TURBO_<date>.jpg and <night>_TURBO_REMOVED_<date>.jpg. A second run the same day
+    gets _2 and so on, the same number on both, so nothing is ever overwritten."""
+    import datetime
+    night = os.path.basename(photo_folder.rstrip("/\\")) or "night"
+    day = day or datetime.date.today().isoformat()
+    number = 1
+    while True:
+        tail = f"{day}.jpg" if number == 1 else f"{day}_{number}.jpg"
+        pair = (os.path.join(output_folder, f"{night}_TURBO_{tail}"),
+                os.path.join(output_folder, f"{night}_TURBO_REMOVED_{tail}"))
+        if not any(os.path.exists(p) for p in pair):
+            return pair
+        number += 1
 
 
 def _reveal_file_in_file_manager(path):
@@ -860,9 +877,11 @@ def cleaned_star_ext(cleaned_folder):
     happened to sort first would have failed exactly that way, since "IMG_2946.jpg"
     sorts ahead of "IMG_2946.tif"."""
     try:
-        from modules.frame_list import IMAGE_EXTS
+        from modules.frame_list import IMAGE_EXTS, is_turbo_picture
         found = False
         for n in sorted(os.listdir(cleaned_folder or "")):
+            if is_turbo_picture(n):
+                continue
             e = os.path.splitext(n)[1].lower()
             if e in (".tif", ".tiff"):
                 return ".tif"
@@ -1276,10 +1295,9 @@ def folder_has_image_frames(folder):
     has actually produced frames."""
     if not folder or not os.path.isdir(folder):
         return False
-    from modules.frame_list import IMAGE_EXTS
+    from modules.frame_list import is_image_name
     try:
-        return any(e.is_file() and os.path.splitext(e.name)[1].lower() in IMAGE_EXTS
-                   for e in os.scandir(folder))
+        return any(e.is_file() and is_image_name(e.name) for e in os.scandir(folder))
     except OSError:
         return False
 
@@ -1835,10 +1853,10 @@ class CleanerWorker(QThread):
 
             from modules.frame_list import (
                 dedupe_frames, glob_patterns, frame_too_small, MIN_FRAME_SHORT_SIDE,
-                natural_key)
+                natural_key, is_turbo_picture)
             frames = sorted(set(
                 f for e in glob_patterns() for f in glob.glob(os.path.join(glob.escape(folder), e))
-            ), key=natural_key)
+                if not is_turbo_picture(f)), key=natural_key)
             if not frames:
                 self.error.emit(f"No frames found in: {folder}")
                 return
@@ -5790,9 +5808,9 @@ class MainWindow(QMainWindow):
         self._fast_btn.setStyleSheet(self._fast_btn_css)
         self._fast_btn.clicked.connect(self._run_fast_preview)
         mode_row.addLayout(_mode_column(
-            self._fast_btn, "Quick cleaned star trail picture, plus a reverse star trail.",
+            self._fast_btn, "Quick cleaned star trail picture, plus the removed trails.",
             "A quick and dirty approach that compares consecutive photos to remove airplane and "
-            "satellite trails. Creates a finished star trail image and a reverse star trail showing "
+            "satellite trails. Creates a finished star trail image and a Removed Trails picture showing "
             "what was removed."), 2)
 
         self._run_btn = QPushButton("DEEP CLEAN")
@@ -6751,11 +6769,11 @@ class MainWindow(QMainWindow):
         Only a folder that is ENTIRELY JPEG disables it. One RAW or TIFF among
         the frames and all three options stay, since those frames can carry real
         depth that the run would otherwise throw away."""
-        from modules.frame_list import IMAGE_EXTS
+        from modules.frame_list import is_image_name
         try:
             exts = {os.path.splitext(n)[1].lower()
                     for n in os.listdir(folder or "")
-                    if os.path.splitext(n)[1].lower() in IMAGE_EXTS}
+                    if is_image_name(n)}
         except OSError:
             exts = set()
         # An empty or unreadable folder proves nothing -- leave every option open.
@@ -7250,9 +7268,10 @@ class MainWindow(QMainWindow):
         try:
             import shutil as _shutil
             from modules.frame_list import glob_patterns as _glob_patterns
+            from modules.frame_list import is_turbo_picture as _is_turbo
             _frames = sorted(set(
                 f for e in _glob_patterns() for f in glob.glob(os.path.join(glob.escape(folder), e))
-            ))
+                if not _is_turbo(f)))
             if _frames:
                 _lim_text = self._frame_limit.currentText().strip()
                 try:
@@ -8774,10 +8793,9 @@ class MainWindow(QMainWindow):
             image's EXIF, for the "Camera Info" block of the run summary. Every
             field defaults to "Unknown" and any read failure is swallowed."""
             from modules.io_safe import exif_tags as _exif_tags
-            from modules.frame_list import IMAGE_EXTS as exts
+            from modules.frame_list import is_image_name
             first = next(
-                (p for p in sorted(os.listdir(folder))
-                 if os.path.splitext(p)[1].lower() in exts),
+                (p for p in sorted(os.listdir(folder)) if is_image_name(p)),
                 None
             )
             fields = {
@@ -9023,60 +9041,25 @@ class MainWindow(QMainWindow):
         # The Star Trail & Timelapse window can also run on the ORIGINAL frames
         # before any cleaning, so it is available whenever either folder has images.
         self._setup_timelapse_btn.setEnabled(
-            has_files or folder_has_image_frames(self._folder_input.text().strip()))
+            folder_has_image_frames(folder)
+            or folder_has_image_frames(self._folder_input.text().strip()))
 
     def _ask_turbo_save_path(self, start_dir, default_name):
-        """The "Save As" window TURBO opens before it starts. Returns the chosen path, or ""
-        if the person cancels. (A method of its own so tests can answer it.)"""
+        """A "Save As" window, used only when the cleaned folder cannot be written to, so the
+        finished picture is not lost. Returns "" if the person cancels."""
         from PySide6.QtWidgets import QFileDialog
         path, _flt = QFileDialog.getSaveFileName(
             self, "Where should TURBO save your star trail?",
             os.path.join(start_dir, default_name), "JPEG picture (*.jpg)")
         return path
 
-    @staticmethod
-    def _turbo_save_problem(path, photo_folder, output_folder):
-        """Why this save place is not allowed, in plain words, or "" if it is fine. A picture
-        left in the photo folder or the cleaned folder would be taken for one of your frames
-        by the next clean or timelapse, so those two are refused."""
-        from modules.io_safe import same_folder
-        here = os.path.dirname(os.path.abspath(path))
-        for bad in (photo_folder, output_folder):
-            if bad and same_folder(here, bad):
-                return ("Please pick a different folder. A picture saved in your photo folder or "
-                        "your cleaned folder would be mistaken for one of your frames next time.")
-        return ""
-
-    def _choose_turbo_save_path(self, folder, output):
-        """Ask where to save, repeating until the place is allowed. "" means cancelled."""
-        bare = folder.rstrip("/\\")
-        parent = os.path.dirname(os.path.abspath(bare)) or folder
-        start = SETTINGS.value("turbo_save_dir", "") or ""
-        if not start or not os.path.isdir(str(start)):
-            start = os.path.expanduser("~/Desktop")      # nothing remembered yet: the Desktop
-            if not os.path.isdir(start):
-                start = parent
-        name = (os.path.basename(bare) or "night") + "_TURBO.jpg"
-        while True:
-            path = self._ask_turbo_save_path(str(start), name)
-            if not path:
-                return ""
-            if not path.lower().endswith((".jpg", ".jpeg")):
-                path += ".jpg"
-            problem = self._turbo_save_problem(path, folder, output)
-            if not problem:
-                SETTINGS.setValue("turbo_save_dir", os.path.dirname(os.path.abspath(path)))
-                return path
-            QMessageBox.warning(self, "Pick a different folder", problem)
-            start = parent
-
     def _run_fast_preview(self):
         """Setup page TURBO button. Builds one quick star trail picture from the ORIGINAL
         frames (the range chosen in Step 4) with single-frame airplane and satellite lines
-        taken out, in a separate process (fast_preview.py). It makes the picture in a temporary spot, then asks where to save the
-        picture AFTER it is made (a Save As window) and writes only that one file; it never writes cleaned frames and never touches
-        the DEEP CLEAN run. While it runs the same button becomes "Stop"; clicking it ends
-        the worker and nothing is saved."""
+        taken out, in a separate process (fast_preview.py). It makes the pictures in a temporary spot,
+        then saves them in the cleaned folder (_on_fast_done); it never writes cleaned frames and
+        never touches the DEEP CLEAN run. While it runs the same button becomes "Stop"; clicking
+        it ends the worker and nothing is saved."""
         if self._fast_thread is not None and self._fast_thread.isRunning():
             self._stop_fast_preview()
             return
@@ -9104,8 +9087,8 @@ class MainWindow(QMainWindow):
         if len(sel) < 3:
             self._error_label.setText("TURBO needs at least 3 frames in the chosen range.")
             return
-        # The picture is made FIRST, in a temporary spot; the Save As window comes after it
-        # exists (_on_fast_done). Nothing is written to the person's folders until they choose.
+        # The pictures are made FIRST, in a temporary spot, and only finished ones are copied
+        # into the cleaned folder, so a stopped or failed run leaves nothing behind.
         import tempfile as _tf
         self._fast_tmp_dir = _tf.mkdtemp(prefix="stc_turbo_")
         save_as = os.path.join(self._fast_tmp_dir, "TURBO.jpg")
@@ -9164,138 +9147,77 @@ class MainWindow(QMainWindow):
         self._fast_btn.setText(f"Stop ({done} of {total})")
 
     def _fast_drop_tmp(self):
-        """Delete TURBO's temporary folder (the picture waiting for a Save As, or a stopped run)."""
+        """Delete TURBO's temporary folder (finished pictures already copied out, or a stopped run)."""
         import shutil
         d = getattr(self, "_fast_tmp_dir", None)
         if d:
             shutil.rmtree(d, ignore_errors=True)
             self._fast_tmp_dir = None
 
-    def _confirm_discard_turbo(self):
-        """The person cancelled Save As: ask whether to throw the picture away. True = discard.
-        (A method of its own so tests can answer it.)"""
-        box = QMessageBox(self)
-        box.setWindowTitle("Discard this TURBO picture?")
-        box.setText("Your TURBO picture hasn't been saved yet.")
-        keep = box.addButton("Save It", QMessageBox.AcceptRole)
-        box.addButton("Discard", QMessageBox.DestructiveRole)
-        box.setDefaultButton(keep)
-        box.exec()
-        return box.clickedButton() is not keep
-
     def _on_fast_done(self, tmp_path, seconds):
-        """The picture exists (in a temporary spot). Now ask where to save it, move it
-        there, and show the "ready" panel. Cancelling asks whether to discard it."""
-        import shutil
+        """The pictures exist (in a temporary spot). Save them in the cleaned folder, light the
+        "Open Cleaned Folder" button and open the folder, then the Removed Trails picture, then the
+        star trail, so the star trail ends up on top. No pop-up."""
         self._fast_finish_ui()
         self._error_label.setText("")
-        dest = ""
+        waiting = os.path.join(os.path.dirname(tmp_path), "REVERSE.jpg")
+        dest, where = _turbo_names(self._fast_output, self._fast_folder)
         while True:
-            dest = self._choose_turbo_save_path(self._fast_folder, self._fast_output)
-            if not dest:
-                if self._confirm_discard_turbo():
-                    break
-                continue
             try:
                 _publish_file(tmp_path, dest)
                 break
             except Exception as e:
-                # The picture is still waiting in the temporary folder: say why and ask again.
+                # The picture is still waiting in the temporary folder: say why and ask where.
                 QMessageBox.warning(self, "Could not save the picture there",
                                     f"{e}\n\nYour TURBO picture is still here. Pick another place to save it.")
-                dest = ""
-                continue
-        if not dest:
-            self._fast_drop_tmp()
-            self._error_label.setText("TURBO picture discarded. Nothing was saved.")
-            return
-        self._fast_reverse_saved = ""
-        waiting = os.path.join(os.path.dirname(tmp_path), "REVERSE.jpg")
+                dest = self._ask_turbo_save_path(os.path.expanduser("~"), os.path.basename(dest))
+                if not dest:
+                    self._fast_drop_tmp()
+                    self._error_label.setText("TURBO picture discarded. Nothing was saved.")
+                    return
+                if not dest.lower().endswith((".jpg", ".jpeg")):
+                    dest += ".jpg"
+                from modules.io_safe import same_folder
+                if same_folder(os.path.dirname(os.path.abspath(dest)), self._fast_folder):
+                    QMessageBox.warning(self, "Pick a different folder",
+                                        "A picture saved in your photo folder could be mistaken for "
+                                        "one of your photos. Please pick another folder.")
+                    dest = os.path.join(os.path.expanduser("~"), os.path.basename(dest))
+                    continue
+                where = _removed_name(dest)
+        reverse = ""
         if os.path.exists(waiting):
             try:
-                where = _reverse_name(dest)
                 _publish_file(waiting, where)
-                self._fast_reverse_saved = where
+                reverse = where
             except Exception as e:
-                QMessageBox.warning(self, "Could not save the Reverse Star Trail",
-                                    f"{e}\n\nYour TURBO picture was saved.")
+                # Never throw the only copy away without offering another place for it.
+                QMessageBox.warning(self, "Could not save the Removed Trails picture",
+                                    f"{e}\n\nYour TURBO picture was saved. Pick another place for "
+                                    "the Removed Trails picture.")
+                other = self._ask_turbo_save_path(os.path.expanduser("~"), os.path.basename(where))
+                if other:
+                    try:
+                        _publish_file(waiting, other)
+                        reverse = other
+                    except Exception as e2:
+                        QMessageBox.warning(self, "Could not save the Removed Trails picture", str(e2))
         self._fast_drop_tmp()
-        self._show_fast_done_dialog(dest, seconds)
+        self._update_open_btn_state()
+        self._open_turbo_results(dest, reverse)
 
-    def _show_fast_done_dialog(self, path, seconds):
-        """The TURBO "ready" panel, in the same style as the run-complete box (no alert icon,
-        this is good news). Buttons: open the picture, show it in its folder, close."""
+    def _open_turbo_results(self, picture, reverse):
+        """Open the folder, then the reverse picture, then the star trail: a moment apart, so
+        each lands on top of the one before. (A method of its own so tests can watch it.)"""
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
-        from PySide6.QtWidgets import QDialog
-        took = ""
-        try:
-            _s = int(round(float(seconds)))
-            took = f"Made in {_s // 60}m {_s % 60}s." if _s >= 60 else f"Made in {_s}s."
-        except ValueError:
-            pass
-        _n = int(getattr(self, "_fast_total", 0) or 0)
-        if _n:
-            took = f"{_n} frame{'s' if _n != 1 else ''}. {took}".strip()
-        dlg = QDialog(self)
-        dlg.setWindowTitle("TURBO")
-        dlg.setMinimumWidth(520)
-        dlg.setStyleSheet(f"QDialog {{ background-color: {LIGHT_PANEL_BG}; }}")
-        v = QVBoxLayout(dlg)
-        v.setContentsMargins(28, 24, 28, 20)
-        v.setSpacing(12)
-        header = QLabel("Your TURBO star trail is ready!")
-        hf = QFont()
-        hf.setPointSize(22)
-        hf.setBold(True)
-        header.setFont(hf)
-        header.setAlignment(Qt.AlignCenter)
-        header.setStyleSheet(f"color: {BRAND_HEADING_BLUE}; background: transparent;")
-        v.addWidget(header)
-        if took:
-            t = QLabel(took)
-            t.setAlignment(Qt.AlignCenter)
-            t.setStyleSheet(f"color: {CARD_TEXT}; font-size: 17px; background: transparent;")
-            v.addWidget(t)
-        reverse = getattr(self, "_fast_reverse_saved", "")
-        where = QLabel(f"Saved to: {path}" + (f"\nReverse Star Trail: {reverse}" if reverse else ""))
-        where.setWordWrap(True)
-        where.setAlignment(Qt.AlignCenter)
-        where.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        where.setStyleSheet(f"color: {CARD_TEXT}; font-size: 13px; background: transparent;")
-        v.addWidget(where)
-        note = QLabel("TURBO is fast, not perfect. For the full clean and cleaned frames, use DEEP CLEAN.")
-        note.setWordWrap(True)
-        note.setAlignment(Qt.AlignCenter)
-        note.setStyleSheet("color: gray; font-size: 14px; background: transparent;")
-        v.addWidget(note)
-        v.addSpacing(6)
-        row = QHBoxLayout()
-        row.setSpacing(12)
-        open_btn = QPushButton("Open Picture")
-        open_btn.setFixedHeight(44)
-        open_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {BRAND_HEADING_BLUE}; color: white; "
-            f"font-size: 18px; font-weight: bold; border-radius: 6px; border: none; padding: 0 18px; }}"
-            f"QPushButton:hover {{ background-color: {BRAND_HEADING_HOVER}; }}")
-        open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(path)))
-        row.addWidget(open_btn)
-        folder_btn = QPushButton("Show in Finder" if sys.platform == "darwin" else "Show in Folder")
-        folder_btn.setFixedHeight(44)
-        folder_btn.setStyleSheet(_outline_btn_css(18, bold=True, extra="padding: 0 18px; "))
-        folder_btn.clicked.connect(lambda: _reveal_file_in_file_manager(path))
-        row.addWidget(folder_btn)
-        close_btn = QPushButton("Close")
-        close_btn.setFixedHeight(44)
-        close_btn.setStyleSheet(_outline_btn_css(18, bold=True, extra="padding: 0 24px; "))
-        close_btn.clicked.connect(dlg.accept)
-        row.addWidget(close_btn)
-        v.addLayout(row)
-        self._fast_done_dlg = dlg
-        dlg.show()
-        # Open the picture itself right away. It opens a moment after the panel shows, so the
-        # picture lands on top and the panel waits behind it.
-        QTimer.singleShot(400, lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(path)))
+
+        def show(path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        _open_folder_in_file_manager(os.path.dirname(picture))
+        if reverse:
+            QTimer.singleShot(700, lambda: show(reverse))
+        QTimer.singleShot(1500, lambda: show(picture))
 
     def _on_fast_failed(self, msg):
         """TURBO did not finish: say why, in plain words."""
@@ -9363,9 +9285,8 @@ class MainWindow(QMainWindow):
         if not folder or not os.path.isdir(folder):
             return False
         try:
-            return any(e.is_file() and e.name.lower().endswith(
-                ('.jpg', '.jpeg', '.insp', '.png', '.tif', '.tiff'))
-                for e in os.scandir(folder))
+            from modules.frame_list import is_image_name
+            return any(e.is_file() and is_image_name(e.name) for e in os.scandir(folder))
         except OSError:
             return False
 

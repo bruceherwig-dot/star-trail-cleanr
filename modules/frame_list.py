@@ -126,6 +126,17 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".insp", ".png", ".tif", ".tiff"} | RAW_EXTS
 MIN_FRAME_SHORT_SIDE = 1280
 
 
+# TURBO saves its two pictures into the cleaned folder. They are finished pictures, never frames,
+# so every reader of a photo folder skips them. Only the names TURBO itself makes are matched:
+# <night>_TURBO_<date>.jpg and <night>_TURBO_REMOVED_<date>.jpg, numbered on a repeat (and the
+# undated _REVERSE names of v3.30 and v3.31). A person's own photo with "turbo" in its name is kept.
+_TURBO_NAME = re.compile(r"_TURBO((_REMOVED)?_\d{4}-\d{2}-\d{2}(_\d+)?|_REVERSE(_\d+)?)?\.[Jj][Pp][Ee]?[Gg]$")
+
+
+def is_turbo_picture(name):
+    return _TURBO_NAME.search(os.path.basename(str(name))) is not None
+
+
 def is_image_name(name):
     """True when a filename should be treated as one of the user's photos.
 
@@ -155,6 +166,8 @@ def is_image_name(name):
     if base.startswith("."):
         return False
     if base.startswith("Icon"):          # Finder's custom-icon file ("Icon\r")
+        return False
+    if is_turbo_picture(base):
         return False
     return os.path.splitext(base)[1].lower() in IMAGE_EXTS
 
@@ -292,6 +305,7 @@ def skipped_odd_type(folder, prefer_raw=True):
     import glob
     frames = sorted(set(
         f for e in glob_patterns() for f in glob.glob(os.path.join(glob.escape(folder), e))
+        if not is_turbo_picture(f)
     ), key=natural_key)
     frames = dedupe_frames(frames, prefer_raw=prefer_raw, drop_odd_type=False)
     return [os.path.basename(str(p)) for p in odd_type_split(frames)[1]]
@@ -559,6 +573,7 @@ def ordered_frame_list_and_gaps(folder, prefer_raw=True):
     import glob
     frames = sorted(set(
         f for e in glob_patterns() for f in glob.glob(os.path.join(glob.escape(folder), e))
+        if not is_turbo_picture(f)
     ), key=natural_key)
     if not frames:
         return [], []

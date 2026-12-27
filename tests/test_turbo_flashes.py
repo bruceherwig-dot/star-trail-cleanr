@@ -205,3 +205,25 @@ def test_a_long_star_trail_beside_a_plane_is_left_alone():
     new = cv2.subtract(frames[1], cv2.max(frames[0], frames[2]))
     lines = fp.companions(new, [[100, 400, 1100, 400, 8]], tuple(frames))
     assert not any(q[1] > 412 for q in lines), lines
+
+
+def test_stars_close_together_that_move_with_the_sky_are_not_a_dash():
+    seen = []
+    real = fp.moves_like_stars
+    r = np.zeros((300, 300), np.uint8)
+    cv2.line(r, (80, 150), (140, 150), 200, 3)
+    full = np.zeros((600, 600), np.uint8)
+    try:
+        fp.moves_like_stars = lambda triple, xs, ys: seen.append((xs.mean(), ys.mean())) or True
+        assert fp.bright_dashes(r, 2, 20, (full, full, full)) == []
+        fp.moves_like_stars = lambda triple, xs, ys: False
+        assert len(fp.bright_dashes(r, 2, 20, (full, full, full))) == 1
+    finally:
+        fp.moves_like_stars = real
+    assert abs(seen[0][0] - 220) < 6 and abs(seen[0][1] - 300) < 6, seen   # asked at full size
+
+
+def test_the_painted_mask_has_the_last_word():
+    src = Path(fp.__file__).read_text(encoding="utf-8")
+    after_keep = src[src.index("m[yy, xx] = 0"):src.index("removed = m")]
+    assert "c.subtract(m, g, m)" in after_keep

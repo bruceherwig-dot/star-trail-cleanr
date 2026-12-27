@@ -978,9 +978,11 @@ def star_length(frames, ground_mask):
     return longest
 
 
-def bright_dashes(r, t, longest_star):
+def bright_dashes(r, t, longest_star, triple=None):
     """Track entries for the bright, thin streaks in `r` (half size: this frame minus the
-    brighter of its neighbours) that are much longer than `longest_star` pixels."""
+    brighter of its neighbours) that are much longer than `longest_star` pixels.
+    Given `triple` (before, this, after: full size), a streak that is there again in both
+    neighbours where a star would be is a close group of stars, not a plane: it is left."""
     shortest = max(DASH_MIN, DASH_STARS * (longest_star or 0)) / 2
     found, centres = [], []
     for floor, times in DASH_LEVELS:
@@ -1001,6 +1003,15 @@ def bright_dashes(r, t, longest_star):
             if any(np.hypot(cx - x, cy - y) < 10 for x, y in centres):
                 continue
             centres.append((cx, cy))
+            if triple is not None:
+                x0, y0, bw, bh = c.boundingRect(shape)
+                inside = np.zeros((bh, bw), np.uint8)
+                c.drawContours(inside, [shape], -1, 1, -1, offset=(-x0, -y0))
+                ys, xs = np.nonzero(inside)
+                h, w = triple[1].shape
+                xs, ys = np.minimum(2 * (xs + x0), w - 1), np.minimum(2 * (ys + y0), h - 1)
+                if moves_like_stars(triple, xs, ys):
+                    continue
             u = np.array([np.cos(np.radians(angle)), np.sin(np.radians(angle))])
             centre = np.array([cx, cy]) * 2 + .5
             reach = (long + 4) * u
@@ -1015,7 +1026,7 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
     `report(index, removed_mask_or_None, noise_level, rejected)` is for the scoreboard
     (tools/turbo_scoreboard.py) and changes nothing in the picture.
     `link_frames` turns on frame-to-frame linking; the app (main below) turns it on.
-    `reverse`, if a dict, gets reverse["picture"]: the REVERSE star trail, 8-bit, which is
+    `reverse`, if a dict, gets reverse["picture"]: the Removed Trails picture, 8-bit, which is
     the middle frame with every removed trail drawn back on. The stack is the same either way."""
     n = len(frames)
     if n < 3:
@@ -1075,7 +1086,7 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
         tracks = [q for q in tracks if passes(q)]
         short = [q for q in short if passes(q)]
         with timed("turbo.bright_dash"):
-            dashes = [q for q in bright_dashes(o, t, longest_star) if passes(q)]
+            dashes = [q for q in bright_dashes(o, t, longest_star, (a[1], x[1], z[1])) if passes(q)]
         step_count("turbo.bright_dash", "found", len(dashes))
         for q in dashes:
             note(log, 'added: bright streak longer than any star', q)
@@ -1178,6 +1189,8 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                     m = c.max(m, c.resize(reg, (m.shape[1], m.shape[0]), interpolation=c.INTER_NEAREST))
                 for yy, xx in keep:
                     m[yy, xx] = 0
+                if g is not None:
+                    c.subtract(m, g, m)   # the last word: nothing inside the painted mask is touched
                 removed = m
                 pts = c.findNonZero(m)
                 if pts is not None:
@@ -1224,7 +1237,7 @@ def main(argv=None):
                     help="exact file to write the picture to (the app asks the person). "
                          "Without it the picture goes in <output>/STC Extras/")
     ap.add_argument("--reverse-as", default="",
-                    help="also make the reverse star trail (one frame plus every trail) at this file")
+                    help="also make the Removed Trails picture (one frame plus every trail) at this file")
     args = ap.parse_args(argv)
     c.setNumThreads(1)
     try:
@@ -1270,7 +1283,7 @@ def main(argv=None):
                     raise IOError("could not write the file")
                 os.replace(extra, args.reverse_as)
             except Exception as e:
-                print(f"turbo.reverse: the reverse star trail was not saved: {e}", flush=True)
+                print(f"turbo.reverse: the Removed Trails picture was not saved: {e}", flush=True)
         print(f"FASTPREVIEW_TIME {time.perf_counter() - start:.1f}", flush=True)
         print(f"FASTPREVIEW_DONE {out}", flush=True)
         return 0
