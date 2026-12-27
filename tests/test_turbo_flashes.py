@@ -152,6 +152,16 @@ def test_long_stars_are_measured_on_the_stars_themselves():
     assert length is not None and 24 <= length <= 60, length
 
 
+def test_a_photo_of_another_size_does_not_break_the_star_measurement():
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        paths = []
+        for i, size in enumerate([(900, 1200)] * 3 + [(1200, 900)] * 5):
+            paths.append(str(Path(folder) / f"{i}.png"))
+            cv2.imwrite(paths[-1], np.full(size, 20, np.uint8))
+        assert fp.star_length(paths, np.zeros((900, 1200), np.uint8)) is None
+
+
 def _grey_sky():
     return np.zeros((800, 1200), np.uint8)
 

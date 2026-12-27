@@ -2,6 +2,14 @@
 
 ---
 
+## v3.31-beta
+TURBO catches short bright dashes it used to leave behind.
+
+- **Fixed: a plane or satellite could leave a line of bright dashes in the TURBO picture.** TURBO now measures how long the stars are in your photos and removes a bright, thin streak at least twice that long.
+- **Smoke tests:** 1,238 passing.
+
+---
+
 ## v3.30-beta
 TURBO catches more planes, keeps your stars solid, and now shows you what it took out.
 

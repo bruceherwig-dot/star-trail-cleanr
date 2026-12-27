@@ -948,11 +948,15 @@ def star_length(frames, ground_mask):
     sizes, moves = [], []
     for i in sorted({max(1, min(n - 2, int(n * f))) for f in (.25, .5, .75)}):
         before, photo, after = [load(frames[k])[1] for k in (i - 1, i, i + 1)]
+        # A photo of another size is left for the stacking to name in plain words.
+        shape = photo.shape if ground_mask is None else ground_mask.shape
+        if not before.shape == photo.shape == after.shape == shape:
+            continue
         sizes += star_sizes(photo, ground_mask)
         if ground_mask is not None:
             before, after = [c.subtract(im, ground_mask) for im in (before, after)]
         h, w = before.shape
-        if min(h, w) < 768 or after.shape != before.shape:
+        if min(h, w) < 768:
             continue
         window = c.createHanningWindow((768, 768), c.CV_32F)
         for y in np.unique(np.linspace(0, h - 768, 4).astype(int)):
