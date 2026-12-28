@@ -484,3 +484,22 @@ def test_a_long_dashed_line_survives_a_sky_full_of_moving_stars():
         assert log[0][0] == 'too much movement around it', log
     finally:
         fp.LONG_LINE = was
+
+
+def test_a_wide_bundle_of_lines_on_a_quiet_night_is_caught_and_followed():
+    """A plane can leave several lines side by side (Jeff Fishman's night): each sits where the
+    next one expects empty sky, and the bundle carries on past a tree."""
+    import cv2
+    import numpy as np
+    import fast_preview as fp
+    sky = np.full((600, 1400), 30, np.uint8)
+    here = sky.copy()
+    for y, level in ((291, 75), (297, 55), (303, 62)):
+        cv2.line(here, (100, y), (700, y), level, 4)
+        cv2.line(here, (940, y), (1300, y), level, 4)        # beyond a 240 px obstacle
+    a, b, d = [cv2.GaussianBlur(f, (3, 3), 0) for f in (sky, here, sky)]
+    tracks = fp.verify(a, b, d, 2, np.zeros_like(a), [np.array([100., 297., 700., 297.])], [])
+    assert tracks and tracks[0][4] >= fp.WALK_WIDE, tracks
+    onward = fp.walk(tracks, cv2.subtract(b, a), 2)
+    assert max(max(s[0], s[2]) for s in onward) > 1200, onward
+    assert min(s[4] for s in onward) >= fp.WALK_WIDE

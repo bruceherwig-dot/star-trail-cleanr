@@ -141,6 +141,7 @@ def note(log,rule,line):
 # the frames either side (branches, water). A star-rich sky moves like that too, so a long line, which
 # scenery does not fake, skips that check.
 LONG_LINE = 300             # half-size pixels
+BUNDLE_MIN = 14             # narrowest dim bundle of side-by-side lines, full-size pixels
 
 
 def verify(a,b,d,t,o,ls,dots,log=None):
@@ -159,17 +160,22 @@ def verify(a,b,d,t,o,ls,dots,log=None):
             base=c.min(left,right)
             return c.subtract(rd(b),c.max(left,right)).astype('f'),base.astype('f')
         r,base=strip(0,int(L))
-        # Wide luminous trails may have two rails separated by a darker centre.
-        if 2<t<11 and L>140 and np.median(r[10:19])>32:
+        # Wide luminous trails may have two rails separated by a darker centre. A plane can also leave
+        # several lines side by side, each sitting where the next one expects empty sky; on a quiet
+        # night that bundle may be dim, so it gets a lower brightness bar, and then it has to be
+        # wide: this path skips the safety checks below, and a single thin line must not.
+        bright=2<t<11 and L>140 and np.median(r[10:19])>32
+        if bright or (t<4 and L>140 and np.median(r[10:19])>12):
             s=np.arange(-18,int(L)+18,dtype='f')
-            w=np.arange(-27,28,dtype='f')[:,None]
+            w=np.arange(-40,41,dtype='f')[:,None]
             X,Y=[(p[i]+s*u[i]+w*v[i]).astype('f') for i in (0,1)]
             def samp(img):return c.remap(img,X,Y,c.INTER_LINEAR)
             wide=c.subtract(samp(b),c.max(samp(a),samp(d)))
             avg=np.median(wide[:,20:-20],axis=1)
             visible=np.flatnonzero(avg>max(10,2*t))
-            if len(visible)>=7 and np.ptp(visible)<32 and max(avg[:4].mean(),avg[-4:].mean())<t:
-                shift=(visible[0]+visible[-1])/2-27
+            if len(visible)>=7 and (0 if bright else BUNDLE_MIN)<=np.ptp(visible)<40 and max(avg[:4].mean(),avg[-4:].mean())<(t if t>3 else 5):
+                step_count("turbo.wide_trail","found")
+                shift=(visible[0]+visible[-1])/2-40
                 mid=p+shift*v
                 tracks.append([*np.round(mid-14*u).astype(int).tolist(),*np.round(mid+(L+14)*u).astype(int).tolist(),int(np.ptp(visible)/2)+5])
                 continue
@@ -351,6 +357,8 @@ WALK_SEED = 60              # caught lines shorter than this do not fix a direct
 WALK_MISS = 2               # blank steps it may bridge (dashed trails)
 WALK_HITS = 3               # lit steps needed before anything is added
 WALK_STEPS = 80             # longest walk
+WALK_WIDE = 10              # radius from which a line counts as a wide bundle
+WALK_WIDE_MISS = 13         # blank steps a wide bundle may bridge (behind a tree or an umbrella)
 
 
 def walk(tracks, diff, noise):
@@ -370,6 +378,9 @@ def walk(tracks, diff, noise):
         b = np.array([X, Y], float)
         if np.linalg.norm(b - a) < WALK_SEED:
             continue
+        wide = r >= WALK_WIDE
+        side = r + 8 if wide else WALK_SIDE       # empty sky has to be outside the whole bundle
+        across = np.array([-side, 0, side], 'f')
         for p, q in ((a, b), (b, a)):
             pos = q.copy()
             u = (q - p) / np.linalg.norm(q - p)
@@ -403,12 +414,12 @@ def walk(tracks, diff, noise):
                 path.append(pos.copy())
                 if lit:
                     last = len(path) - 1
-                if miss > WALK_MISS:
+                if miss > (WALK_WIDE_MISS if wide else WALK_MISS):
                     break
             if good >= WALK_HITS:
                 for m, n in zip(path[:last], path[1:last + 1]):
                     out.append([*np.round(m).astype(int).tolist(),
-                                *np.round(n).astype(int).tolist(), int(min(r, 6))])
+                                *np.round(n).astype(int).tolist(), int(r if wide else min(r, 6))])
     return out
 
 
