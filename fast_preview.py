@@ -984,8 +984,13 @@ def star_length(frames, ground_mask):
     moves between photos is read too, and the longer answer wins, so grain cannot shorten it."""
     n = len(frames)
     sizes, moves = [], []
-    for i in sorted({max(1, min(n - 2, int(n * f))) for f in (.25, .5, .75)}):
-        before, photo, after = [load(frames[k])[1] for k in (i - 1, i, i + 1)]
+    middles = sorted({max(1, min(n - 2, int(n * f))) for f in (.25, .5, .75)})
+    needed = sorted({k for i in middles for k in (i - 1, i, i + 1)})
+    # Read a few at once: opening a raw file is the slow part. Only the grey copy is kept.
+    with ThreadPoolExecutor(max(2, min(4, os.cpu_count() or 2))) as pool:
+        grays = dict(zip(needed, pool.map(lambda k: load(frames[k])[1], needed)))
+    for i in middles:
+        before, photo, after = [grays[k] for k in (i - 1, i, i + 1)]
         # A photo of another size is left for the stacking to name in plain words.
         shape = photo.shape if ground_mask is None else ground_mask.shape
         if not before.shape == photo.shape == after.shape == shape:

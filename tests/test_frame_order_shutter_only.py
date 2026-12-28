@@ -132,13 +132,13 @@ def test_the_fallback_is_gone_from_both_read_paths():
     assert "0x0132" not in code, (
         "capture_time falls back to the plain file date again; an editor's "
         "export stamp will reorder a correct sequence")
-    # Two read paths (RAW's embedded preview, and everything else), and each
-    # looks in two places: the EXIF sub-block a camera writes, and the top level
-    # where our own 16-bit TIFF writer has to put it. Four references in total.
-    assert code.count("sub.get(0x9003) or ex.get(0x9003)") == 2, (
-        "the shutter time must be looked for in BOTH places on BOTH read paths; "
-        "dropping the top-level lookup makes our own 16-bit TIFFs unorderable, "
-        "dropping a read path does the same for RAW")
+    # Two read paths (the file itself, and a RAW's embedded preview) share one reader, which
+    # looks in two places: the EXIF sub-block a camera writes, and the top level where our own
+    # 16-bit TIFF writer has to put it.
+    assert code.count("sub.get(0x9003) or ex.get(0x9003)") == 1, (
+        "dropping the top-level lookup makes our own 16-bit TIFFs unorderable")
+    assert "from_exif(p)" in code and "from_exif(_io.BytesIO(thumb.data))" in code, (
+        "both read paths must stay: the file itself and a RAW's preview")
 
 
 # ── the other half: stop LOSING the shutter time on 16-bit TIFF ────────────

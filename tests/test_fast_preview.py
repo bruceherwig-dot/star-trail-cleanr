@@ -176,10 +176,12 @@ def test_turbo_can_be_stopped_and_leaves_nothing_behind():
         asked = []
         w._ask_turbo_save_path = lambda start, name: asked.append(1) or ""
         w._fast_btn.click()
-        assert w._fast_btn.text().startswith("Stop"), w._fast_btn.text()
+        assert w._fast_btn.text() == "Revving up", w._fast_btn.text()
+        assert not w._mask_btn.isEnabled()      # no editing the mask mid-run
         assert not w._run_btn.isEnabled(), "DEEP CLEAN must be off while TURBO runs"
         w._fast_btn.click()                                   # Stop
         assert w._fast_btn.text() == "TURBO" and w._fast_btn.isEnabled() and w._run_btn.isEnabled()
+        assert w._mask_btn.isEnabled()
         assert "stopped" in w._error_label.text().lower()
         assert not w._fast_thread.isRunning()
         assert not list(out.rglob("STC_fast_preview*.jpg")), "stopping must save nothing"
@@ -503,3 +505,30 @@ def test_a_wide_bundle_of_lines_on_a_quiet_night_is_caught_and_followed():
     onward = fp.walk(tracks, cv2.subtract(b, a), 2)
     assert max(max(s[0], s[2]) for s in onward) > 1200, onward
     assert min(s[4] for s in onward) >= fp.WALK_WIDE
+
+
+def test_the_button_says_revving_up_before_it_counts():
+    """Opening raw photos takes seconds before the first one is finished. The button must say so,
+    with a moving mark, for at least FAST_READY_SECONDS, and then show the count."""
+    import time
+    import qt_offscreen
+    S, app, w, tmp = _window_for_done_tests()
+    try:
+        w._fast_count = (0, 40)
+        w._fast_ready_until = time.monotonic() + 60
+        w._fast_btn.setText("Revving up")
+        w._start_fast_spin()
+        assert w._fast_spin.isActive() and not w._fast_btn.icon().isNull()
+        w._on_fast_progress(5, 40)                       # inside the minimum time: message stays
+        assert w._fast_btn.text() == "Revving up"
+        w._fast_ready_until = 0
+        w._show_fast_status()
+        assert w._fast_btn.text() == "Full throttle! 5 of 40"
+        assert not w._fast_spin.isActive() and w._fast_btn.icon().isNull()
+        w._start_fast_spin()
+        w._fast_finish_ui()                              # stopped or failed while getting ready
+        assert not w._fast_spin.isActive() and w._fast_btn.icon().isNull()
+        w._show_fast_status()                            # a late timer does nothing
+        assert w._fast_btn.text() == "TURBO"
+    finally:
+        qt_offscreen.join_qt_threads(w, app)

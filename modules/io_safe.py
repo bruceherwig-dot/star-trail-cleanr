@@ -640,8 +640,8 @@ def _named(ex, sub, TAGS):
 
 def capture_time(path: Union[str, Path]):
     """Return the moment the SHUTTER FIRED (EXIF DateTimeOriginal) as a datetime,
-    or None. RAW reads it from the embedded preview (PIL cannot open a RAW
-    directly); everything else reads it straight. Never raises.
+    or None. Read straight from the file; a RAW that gives nothing that way is
+    read from its embedded preview. Never raises.
 
     ONLY THE SHUTTER TIME COUNTS, and it used to fall back to the plain file date
     (EXIF DateTime) when there was no shutter time. That fallback is not a
@@ -664,28 +664,11 @@ def capture_time(path: Union[str, Path]):
     from datetime import datetime
     p = str(path)
     ext = Path(p).suffix.lower()
-    raw_s = None
-    try:
-        if ext in RAW_EXTS:
-            import io as _io
-            import rawpy
+    def from_exif(source):
+        """DateTimeOriginal from a file or embedded JPEG that PIL can open, else None."""
+        try:
             from PIL import Image
-            with rawpy.imread(p) as raw:
-                thumb = raw.extract_thumb()
-            if getattr(thumb, "format", None) == rawpy.ThumbFormat.JPEG:
-                ex = Image.open(_io.BytesIO(thumb.data)).getexif()
-                try:
-                    sub = ex.get_ifd(0x8769)
-                except Exception:
-                    sub = {}
-                # DateTimeOriginal ONLY -- see above. Looked for in the EXIF
-                # sub-block where a camera puts it, and at the top level,
-                # where our own 16-bit TIFF writer has to put it (tifffile
-                # cannot build a sub-block).
-                raw_s = sub.get(0x9003) or ex.get(0x9003)
-        else:
-            from PIL import Image
-            with Image.open(p) as im:
+            with Image.open(source) as im:
                 ex = im.getexif()
                 try:
                     sub = ex.get_ifd(0x8769)
@@ -695,9 +678,25 @@ def capture_time(path: Union[str, Path]):
                 # sub-block where a camera puts it, and at the top level,
                 # where our own 16-bit TIFF writer has to put it (tifffile
                 # cannot build a sub-block).
-                raw_s = sub.get(0x9003) or ex.get(0x9003)
-    except Exception:
-        return None
+                return sub.get(0x9003) or ex.get(0x9003)
+        except Exception:
+            return None
+
+    raw_s = from_exif(p)
+    if not raw_s and ext in RAW_EXTS:
+        # Some raws PIL cannot open; try the preview picture inside. Canon CR2 is the
+        # other way round: the time is in the file itself and NOT in its preview, so
+        # reading only the preview left every CR2 with no time (2026-12-27: no pause
+        # warning on Jeff Fishman's night).
+        try:
+            import io as _io
+            import rawpy
+            with rawpy.imread(p) as raw:
+                thumb = raw.extract_thumb()
+            if getattr(thumb, "format", None) == rawpy.ThumbFormat.JPEG:
+                raw_s = from_exif(_io.BytesIO(thumb.data))
+        except Exception:
+            return None
     if not raw_s:
         return None
     try:

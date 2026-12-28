@@ -90,3 +90,18 @@ def test_a_plain_image_still_reports_its_tags():
     tags = exif_tags(str(p))
     assert tags.get("Make") == "TestCam"
     assert tags.get("Model") == "Model One"
+
+
+def test_a_raw_files_own_shutter_time_is_read_without_its_preview():
+    """Canon CR2 keeps the time in the file itself and not in the preview picture inside it."""
+    import tempfile
+    from datetime import datetime
+    from pathlib import Path
+    from PIL import Image
+    from modules.io_safe import capture_time
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "IMG_0001.CR2"          # a TIFF underneath, as a CR2 is
+        ex = Image.Exif()
+        ex[0x9003] = "2026:06:07 21:04:16"
+        Image.new("RGB", (8, 8)).save(p, "TIFF", exif=ex)
+        assert capture_time(p) == datetime(2026, 6, 7, 21, 4, 16)

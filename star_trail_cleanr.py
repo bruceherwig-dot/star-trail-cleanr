@@ -999,6 +999,7 @@ SHARE_SCRIPT = os.path.join(_base, "make_share_clip.py")
 # "Fast Preview" (one quick star trail picture, no AI, no cleaned frames) runs in its own
 # process via this script, re-invoked the same way (--cleanr-worker).
 FAST_PREVIEW_SCRIPT = os.path.join(_base, "fast_preview.py")
+FAST_READY_SECONDS = 2.0      # TURBO's "Revving up" message stays at least this long
 # Human-readable names for each share-render kind, used in the run-screen status
 # lines ("Your ... is ready." / "Could not create the ...").
 _SHARE_KIND_LABELS = {
@@ -5685,6 +5686,7 @@ class MainWindow(QMainWindow):
             f"QPushButton {{ background-color: {BRAND_RUN_GREEN}; color: white; font-size: 16px; "
             f"font-weight: bold; border-radius: 6px; border: none; }}"
             f"QPushButton:hover {{ background-color: {BRAND_RUN_GREEN_HOVER}; }}"
+            f"QPushButton:disabled {{ background-color: {DISABLED_BTN_BG}; }}"
         )
         self._mask_btn.clicked.connect(self._open_mask_editor)
         mask_row.addWidget(self._mask_btn)
@@ -9071,7 +9073,7 @@ class MainWindow(QMainWindow):
         frames (the range chosen in Step 4) with single-frame airplane and satellite lines
         taken out, in a separate process (fast_preview.py). It makes the pictures in a temporary spot,
         then saves them in the cleaned folder (_on_fast_done); it never writes cleaned frames and
-        never touches the DEEP CLEAN run. While it runs the same button becomes "Stop"; clicking
+        never touches the DEEP CLEAN run. While it runs the same button turns red and counts; clicking
         it ends the worker and nothing is saved."""
         if self._fast_thread is not None and self._fast_thread.isRunning():
             self._stop_fast_preview()
@@ -9119,15 +9121,20 @@ class MainWindow(QMainWindow):
             return
         self._fast_manifest = manifest
         self._fast_total = len(sel)
+        self._fast_count = (0, len(sel))
         from datetime import datetime
         self._fast_run = {"start": datetime.now(), "done": 0, "total": len(sel),
                           "folder": folder, "output": output}
         self._run_btn.setEnabled(False)
+        self._mask_btn.setEnabled(False)          # TURBO has already read the mask
         self._fast_btn.setStyleSheet(
             f"QPushButton {{ background-color: {BRAND_QUIT_RED}; color: white; font-size: 26px; "
             f"font-weight: bold; border-radius: 6px; border: none; }}"
             f"QPushButton:hover {{ background-color: {BRAND_QUIT_RED_HOVER}; }}")
-        self._fast_btn.setText(f"Stop (0 of {len(sel)})")
+        self._fast_btn.setText("Revving up")
+        self._start_fast_spin()
+        self._fast_ready_until = time.monotonic() + FAST_READY_SECONDS
+        QTimer.singleShot(int(FAST_READY_SECONDS * 1000) + 50, self._show_fast_status)
         reverse_as = os.path.join(self._fast_tmp_dir, "REVERSE.jpg")   # every TURBO run makes one
         th = FastPreviewThread(manifest, folder, output, save_as, self, reverse_as=reverse_as)
         th.progress.connect(self._on_fast_progress)
@@ -9150,10 +9157,12 @@ class MainWindow(QMainWindow):
 
     def _fast_finish_ui(self):
         """Put the setup page back after TURBO ends (finished, stopped or failed)."""
+        self._stop_fast_spin()
         self._fast_btn.setText("TURBO")
         self._fast_btn.setStyleSheet(self._fast_btn_css)
         self._fast_btn.setEnabled(True)
         self._run_btn.setEnabled(True)
+        self._mask_btn.setEnabled(True)
         try:
             os.remove(self._fast_manifest)
         except Exception:
@@ -9163,7 +9172,50 @@ class MainWindow(QMainWindow):
         """Show how far TURBO is on the button itself (it is also the Stop button)."""
         if getattr(self, "_fast_run", None):
             self._fast_run["done"] = done
-        self._fast_btn.setText(f"Stop ({done} of {total})")
+        self._fast_count = (done, total)
+        self._show_fast_status()
+
+    def _start_fast_spin(self):
+        """A small spinning bar after "Revving up", so the button is visibly alive. It is drawn
+        as an icon, so the words do not shift as it turns."""
+        if getattr(self, "_fast_spin", None) is None:
+            self._fast_spin = QTimer(self)
+            self._fast_spin.timeout.connect(self._turn_fast_spin)
+        self._fast_angle = 0
+        self._fast_btn.setLayoutDirection(Qt.RightToLeft)      # puts the icon after the words
+        self._fast_btn.setIconSize(QSize(28, 28))
+        self._turn_fast_spin()
+        self._fast_spin.start(100)
+
+    def _turn_fast_spin(self):
+        pm = QPixmap(56, 56)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.translate(28, 28)
+        p.rotate(self._fast_angle)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("white"))
+        p.drawRoundedRect(-4, -24, 8, 48, 4, 4)
+        p.end()
+        self._fast_btn.setIcon(QIcon(pm))
+        self._fast_angle = (self._fast_angle + 30) % 360
+
+    def _stop_fast_spin(self):
+        if getattr(self, "_fast_spin", None) is not None:
+            self._fast_spin.stop()
+        self._fast_btn.setIcon(QIcon())
+        self._fast_btn.setLayoutDirection(Qt.LeftToRight)
+
+    def _show_fast_status(self):
+        """The words on the button while TURBO runs: "Revving up" for at least FAST_READY_SECONDS and until
+        the first photo is finished, then the photo count."""
+        if self._fast_btn.text() == "TURBO":
+            return                          # the run is over; leave the button alone
+        done, total = self._fast_count
+        if done and time.monotonic() >= self._fast_ready_until:
+            self._stop_fast_spin()
+            self._fast_btn.setText(f"Full throttle! {done} of {total}")
 
     def _fast_drop_tmp(self):
         """Delete TURBO's temporary folder (finished pictures already copied out, or a stopped run)."""

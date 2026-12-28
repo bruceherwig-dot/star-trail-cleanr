@@ -2,6 +2,17 @@
 
 ---
 
+## v3.34-beta
+TURBO catches wide plane trails on quiet nights and gets going sooner. Canon raw photos now get the camera pause warning.
+
+- **Fixed: TURBO could leave a wide plane trail, several lines side by side, on a quiet dark sky.**
+- **Fixed: no camera pause warning on Canon raw (CR2) photos.** The app could not read when they were taken. It can now, so it warns you, offers to skip the frames, and puts them in the order they were shot.
+- **Faster: TURBO starts counting sooner,** and the button shows "Revving up" with a spinning bar until it does, then "Full throttle!" and the photo count. Clicking it still stops the run.
+- **Changed: Edit Mask is greyed out while TURBO runs.**
+- **Smoke tests:** 1,252 passing.
+
+---
+
 ## v3.33-beta
 Timelapse keeps your computer awake and shows how far along it is. TURBO catches long dashed plane trails it used to leave, removes fewer stars on noisy photos, and writes a log. The Mac download is easier to install.
 
