@@ -440,6 +440,11 @@ RED_AREA = 12         # smallest flash, in pixels
 RED_COUNT = 5         # flashes needed in one straight row
 RED_GAP = 420         # longest jump between one flash and the next, in pixels
 RED_REACH = 45        # how far to each side a plane's other lines are looked for
+# A short row of red dots: stars do not blink red in rows, so it needs far less proof.
+RED_DOT = 25          # how much redder than the neighbouring frames a dot must be
+RED_DOT_GAP = 13      # longest jump between dots, pixels
+RED_DOTS = 3          # dots needed in one straight row
+RED_STAR = 60         # a neighbour frame this much brighter than the sky beside a dot: a star's fringe
 
 
 def even(steps):
@@ -476,6 +481,53 @@ def flash_spots(channel, g):
     return centres[ok]
 
 
+def red_dot_rows(a, d, new, g):
+    """Short tight rows of red dots, as track entries. A plane's light can give only a few dots
+    in one frame, too short for the row rule above. `new` is the light in neither neighbour."""
+    blue, green, red = c.split(new)
+    red = c.subtract(red, c.max(blue, green))
+    spot = c.compare(red, max(RED_DOT, int(3 * np.percentile(red[::7, ::7], 99.5))), c.CMP_GT)
+    if g is not None:
+        c.subtract(spot, g, spot)
+    count, _, st, centres = c.connectedComponentsWithStats(spot)
+    ok = [i for i in range(1, count)
+          if 4 <= st[i, c.CC_STAT_AREA] <= 150
+          and max(st[i, c.CC_STAT_WIDTH], st[i, c.CC_STAT_HEIGHT]) <= 16]
+    if not RED_DOTS <= len(ok) <= 3000:
+        return []
+    points = centres[ok]
+    near = np.linalg.norm(points[:, None] - points[None], axis=2) <= RED_DOT_GAP
+    seen = np.zeros(len(points), bool)
+    rows = []
+    for i in range(len(points)):
+        if seen[i]:
+            continue
+        group = [i]
+        seen[i] = True
+        for j in group:                                   # grows while it is walked
+            for k in np.flatnonzero(near[j] & ~seen):
+                seen[k] = True
+                group.append(k)
+        if len(group) < RED_DOTS:
+            continue
+        rel = points[group] - points[group].mean(0)
+        axes = np.linalg.svd(rel)[2]
+        along = rel @ axes[0]
+        if np.abs(rel @ axes[1]).max() > 2.5 or np.ptp(along) < 12:
+            continue
+
+        def on_a_star(x, y):
+            x, y = int(x), int(y)
+            beside = max(f[max(y - 6, 0):y + 7, max(x - 6, 0):x + 7].max() for f in (a, d))
+            sky = np.median(a[max(y - 30, 0):y + 31, max(x - 30, 0):x + 31])
+            return int(beside) - sky > RED_STAR
+        if any(on_a_star(*points[j]) for j in group):
+            continue
+        e0, e1 = points[group][along.argmin()], points[group][along.argmax()]
+        rows.append([int(e0[0]), int(e0[1]), int(e1[0]), int(e1[1]), 6])
+    return rows
+
+
 def red_planes(a, b, d, g):
     """`a`, `b`, `d` are the colour frames before, this one and after; `g` the painted ground.
     Returns track entries [x, y, X, Y, half_width] for every row of red or green flashes.
@@ -485,7 +537,11 @@ def red_planes(a, b, d, g):
     found = []
     for channel in (c.subtract(red, c.max(blue, green)), c.subtract(green, c.max(blue, red))):
         found += flash_rows(new, flash_spots(channel, g))
-    return found
+    with timed("turbo.red_dots"):
+        short = red_dot_rows(a, d, new, g)
+    if short:
+        step_count("turbo.red_dots", "rows", len(short))
+    return found + short
 
 
 def flash_rows(new, points):

@@ -128,6 +128,18 @@ def test_an_arc_joining_trails_is_taken_and_a_star_is_spared():
     assert again is None
 
 
+def test_a_short_red_row_is_a_plane_unless_it_hugs_a_star():
+    import cv2
+    import fast_preview as fp
+    sky = np.full((200, 200, 3), 40, np.uint8)
+    new = np.zeros_like(sky)
+    for k in range(4):
+        cv2.circle(new, (60 + 5 * k, 60 + 6 * k), 2, (0, 0, 120), -1)
+    assert len(fp.red_dot_rows(sky, sky, new, None)) == 1
+    star = sky.copy()
+    cv2.line(star, (63, 58), (78, 76), (230, 230, 230), 3)      # a star right beside the dots
+    assert fp.red_dot_rows(star, star, new, None) == []
+
 if __name__ == "__main__":
     test_report_does_not_change_the_picture()
     test_verdicts()
@@ -136,4 +148,5 @@ if __name__ == "__main__":
     test_orange_smooth_sky_is_not_glow_but_fire_is()
     test_following_walks_round_a_curve()
     test_an_arc_joining_trails_is_taken_and_a_star_is_spared()
+    test_a_short_red_row_is_a_plane_unless_it_hugs_a_star()
     print("ok")
