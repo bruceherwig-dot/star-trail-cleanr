@@ -5590,8 +5590,8 @@ class MainWindow(QMainWindow):
 
         # Frame Range: leave out frames at the start and/or end of the sequence
         # (a stray test shot, a twilight lead-in), the same two-grip bar as the Star
-        # Trail and Timelapse tabs. The number above is then "at most this many,
-        # counting from the start grip", so "test 20 frames from the middle" works.
+        # Trail and Timelapse tabs. Each grip moves only itself; the number in the
+        # dropdown says how many frames are left between them (2026-12-28).
         # The bar and the file-name line under it fill in once the folder's frame
         # list has loaded (see _refresh_step4_frames); the row hides itself when a
         # folder has too few frames to trim. Not remembered between sessions.
@@ -5603,7 +5603,6 @@ class MainWindow(QMainWindow):
         self._step4_range = self._step4_row.slider
         self._step4_range.changed.connect(lambda _s, _e: self._on_step4_range_changed())
         self._step4_busy = False          # True while we move the bar/dropdown ourselves
-        self._step4_prev = (0, 0)         # the bar's (start, end) before the last move
         _limit_row.addWidget(self._step4_row, 1)
         layout.addLayout(_limit_row)
         self._step4_names = QLabel("")
@@ -6594,7 +6593,6 @@ class MainWindow(QMainWindow):
         self._step4_loading = False
         self._step4_ordered = list(frames)
         self._step4_row.set_total(len(frames))
-        self._step4_prev = (0, 0)
         self._apply_step4_limit_to_bar()    # the saved number decides the first window
         self._update_step4_readout()
         self._refit_setup_height()          # the row and file line just appeared
@@ -6674,8 +6672,8 @@ class MainWindow(QMainWindow):
     def _on_step4_pause_skip(self):
         """Yes, skip them: move the Frame Range bar so the run starts after the
         pause near the start and/or ends before the one near the end. On All Frames
-        the grips simply move in. With a number picked, the window slides past a
-        start pause keeping the same count, and an end skip lowers the count."""
+        the grips simply move in. With a number picked, a start pause moves the
+        window past it keeping the same count, and an end skip lowers the count."""
         adv = self._step4_pause_advice
         total = len(self._step4_ordered)
         if not adv or total < 4:
@@ -6691,14 +6689,11 @@ class MainWindow(QMainWindow):
                 n = (last - first + 1) if cut_end else min(int(text), total - first)
                 n = max(3, n)
                 self._frame_limit.setCurrentText(str(n))
-                bar.set_slide(True)
                 bar.set_range(first, total - first - n)
             else:
-                bar.set_slide(False)
                 bar.set_range(first, total - 1 - last)
         finally:
             self._step4_busy = False
-        self._step4_prev = (bar.start(), bar.end())
         self._update_step4_readout()
 
     def _update_step4_readout(self):
@@ -6741,9 +6736,8 @@ class MainWindow(QMainWindow):
         self._step4_names.setText(text)
 
     def _apply_step4_limit_to_bar(self):
-        """The dropdown decides the window: a number puts the right grip that many
-        frames after the left one and lets the left grip slide the window; All
-        Frames sends the right grip to the far end and lets the grips move apart."""
+        """A number in the dropdown puts the right grip that many frames after
+        the left one; All Frames sends the right grip to the far end."""
         total = len(self._step4_ordered)
         if total < 4:
             return
@@ -6755,14 +6749,11 @@ class MainWindow(QMainWindow):
             if text.isdigit():
                 n = max(3, min(int(text), total))
                 start = min(start, total - n)
-                bar.set_slide(True)
                 bar.set_range(start, total - start - n)
             else:
-                bar.set_slide(False)
                 bar.set_range(start, 0)
         finally:
             self._step4_busy = False
-        self._step4_prev = (bar.start(), bar.end())
 
     def _on_step4_limit_changed(self):
         """The dropdown changed (a pick or typing): move the bar to match."""
@@ -6772,26 +6763,17 @@ class MainWindow(QMainWindow):
         self._update_step4_readout()
 
     def _on_step4_range_changed(self):
-        """A grip moved. Dragging the RIGHT grip sets how many frames to process,
-        so the dropdown follows it (All Frames when it reaches the far end).
-        Dragging the left grip never touches the dropdown: the window just slides
-        (or, on All Frames, shrinks)."""
+        """A grip moved (only that one moves). The dropdown follows: how many
+        frames are left between the grips, or All Frames while the right grip
+        is at the far end."""
         if self._step4_busy:
             return
         bar = self._step4_range
-        s, e = bar.start(), bar.end()
-        ps, _pe = self._step4_prev
-        self._step4_prev = (s, e)
-        if s == ps and self._step4_ordered:        # only the right grip moved
-            used = len(self._step4_ordered) - s - e
+        if self._step4_ordered:
+            used = len(self._step4_ordered) - bar.start() - bar.end()
             self._step4_busy = True
             try:
-                if e == 0:
-                    self._frame_limit.setCurrentText("All Frames")
-                    bar.set_slide(False)
-                else:
-                    self._frame_limit.setCurrentText(str(used))
-                    bar.set_slide(True)
+                self._frame_limit.setCurrentText("All Frames" if bar.end() == 0 else str(used))
             finally:
                 self._step4_busy = False
         self._update_step4_readout()
@@ -10609,7 +10591,6 @@ class FrameRangeSlider(QWidget):
         self._min_keep = int(min_keep)
         self._start = 0
         self._end = 0
-        self._slide = False        # Step 4: dragging the start grip slides the window
         self._show_count = True    # the "Using N of M frames" box on the bar; Step 4 turns it off
         self._drag = None          # "start" or "end" while a grip is held
         self.setFixedHeight(36)
@@ -10627,13 +10608,6 @@ class FrameRangeSlider(QWidget):
     def used(self):
         """How many frames are left between the two grips."""
         return self._total - self._start - self._end
-
-    def set_slide(self, on):
-        """Step 4 only. When on, dragging the START grip slides the whole window
-        (the number of frames kept stays the same and the end grip travels with it,
-        stopping at the end of the folder) instead of squeezing it. Off = the grips
-        move independently, as on the Star Trail and Timelapse tabs."""
-        self._slide = bool(on)
 
     def _room(self):
         """Most frames that can still be cut, in total, from both ends."""
@@ -10667,16 +10641,11 @@ class FrameRangeSlider(QWidget):
         self.mouseMoveEvent(e)
 
     def mouseMoveEvent(self, e):
-        """Drag the held grip, never past the other one or below the minimum kept.
-        On Step 4 the start grip slides the whole window instead."""
+        """Drag the held grip, never past the other one or below the minimum kept."""
         if not self._drag:
             return
         x = e.position().x() - self._GRIP_W / 2
-        if self._drag == "start" and self._slide:
-            keep = self.used()
-            n = min(self._frames_at(x), self._total - keep)
-            self.set_range(n, self._total - n - keep)
-        elif self._drag == "start":
+        if self._drag == "start":
             n = min(self._frames_at(x), self._room() - self._end)
             self.set_range(n, self._end)
         else:

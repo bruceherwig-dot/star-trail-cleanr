@@ -136,32 +136,19 @@ def _x_for(bar, frames):
     return frames / bar._total * bar._span() + bar._GRIP_W / 2
 
 
-def test_slide_mode_moves_the_whole_window_with_the_left_grip():
-    """Step 4: with 100 frames chosen, dragging the left grip must slide the
-    100-frame window (right grip travelling with it), never squeeze it."""
+def test_each_grip_moves_only_itself():
+    """Dragging one grip never drags the other along."""
     _qt_app()
     import star_trail_cleanr as S
-    bar = S.FrameRangeSlider(708, 3)
-    bar.resize(1000, 36)
-    bar.set_slide(True)
-    bar.set_range(142, 708 - 142 - 100)
-    bar._drag = "start"
-    bar.mouseMoveEvent(_Pt(_x_for(bar, 300)))
-    assert bar.start() == 300 and bar.used() == 100 and bar.end() == 308
-    bar.mouseMoveEvent(_Pt(_x_for(bar, 5000)))          # dragged past the end
-    assert bar.start() == 608 and bar.end() == 0 and bar.used() == 100
-
-
-def test_without_slide_mode_the_grips_move_independently():
-    """The Star Trail and Timelapse tabs (and Step 4 on All Frames) are unchanged."""
-    _qt_app()
-    import star_trail_cleanr as S
-    bar = S.FrameRangeSlider(572, 20)
+    bar = S.FrameRangeSlider(572, 3)
     bar.resize(1000, 36)
     bar.set_range(10, 26)
     bar._drag = "start"
     bar.mouseMoveEvent(_Pt(_x_for(bar, 50)))
     assert bar.start() == 50 and bar.end() == 26 and bar.used() == 496
+    bar._drag = "end"
+    bar.mouseMoveEvent(_Pt(_x_for(bar, 500)))
+    assert bar.start() == 50 and bar.end() == 72
 
 
 def test_dropdown_and_bar_are_one_selection():
@@ -201,8 +188,10 @@ def test_dropdown_and_bar_are_one_selection():
         bar.set_range(0, 0)
         assert w._frame_limit.currentText() == "All Frames"  # far end = All Frames
         w._frame_limit.setCurrentText("10")
-        bar.set_range(5, 25)                                 # left grip slid
-        assert w._frame_limit.currentText() == "10"          # number untouched
+        bar.set_range(5, 30)                                 # left grip dragged
+        assert (bar.start(), bar.end()) == (5, 30)           # right grip stayed
+        assert w._frame_limit.currentText() == "5"           # number = frames left
+        w._frame_limit.setCurrentText("10")
         assert "IMG_9259.jpg to IMG_9268.jpg" in w._step4_names.text()
         w._frame_limit.setCurrentText("All Frames")
         assert (bar.start(), bar.end()) == (5, 0)            # keeps the start, opens the end
