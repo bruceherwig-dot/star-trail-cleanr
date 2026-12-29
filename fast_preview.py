@@ -913,7 +913,6 @@ def stack_max(result, a):
 SHAPE_BRIGHT = 25           # levels above both neighbouring frames
 SHAPE_LENGTH = 40           # shortest shape, pixels; lower on nights with small stars
 SHAPE_STARS = 3             # times the star length: longer than this is not a star
-SHAPE_RUN = 3               # most missed dashes in a row a caught line can vouch for
 SHAPE_WIDTH = 18            # area may be at most this times the length
 SHAPE_REACH = 60            # how close an end must come to the neighbour frame's line
 
@@ -1076,35 +1075,20 @@ def find_shapes(triple, ground_mask, shortest=SHAPE_LENGTH):
     return out
 
 
-def anchor_ends(shapes, lines, others=(), other_anchors=()):
-    """For each shape, how each of its two ends is held from one side in time: 1 if it meets a
-    caught line in the neighbouring photo, k + 1 if it meets a shape there whose far end is
-    held at k (up to SHAPE_RUN), 0 if not held."""
-    out = [[0, 0] for _ in shapes]
+def joined_shapes(triple, shapes, lines, others, pool=None):
+    """Mask of the `shapes` (from find_shapes) that meet something in the photo before OR
+    after and do not move like stars, or None. A shape is light that was not there in either
+    neighbour, so one side is enough: a plane arriving or leaving has nothing on the other.
+    `lines` are the caught lines of both neighbouring photos, `others` their shapes."""
     if not shapes:
-        return out
-    caught = np.array([v for l in lines for v in (l[:2], l[2:4])], float).reshape(-1, 2)
-    # For every held shape there: the end that faces us, and how far down the run it is.
-    facing = [(s[3 - kk], held + 1) for s, anchor in zip(others, other_anchors)
-              for kk, held in enumerate(anchor) if held and held < SHAPE_RUN]
-    points = np.array([f[0] for f in facing], float).reshape(-1, 2)
-    for n, (_xs, _ys, e0, e1) in enumerate(shapes):
-        for k, end in enumerate((e0, e1)):
-            if len(caught) and np.min(np.linalg.norm(caught - end, axis=1)) < SHAPE_REACH:
-                out[n][k] = 1
-            elif len(points):
-                close = np.flatnonzero(np.linalg.norm(points - end, axis=1) < SHAPE_REACH)
-                if len(close):
-                    out[n][k] = min(facing[j][1] for j in close)
-    return out
-
-
-def joined_shapes(triple, shapes, back, ahead, pool=None):
-    """Mask of the `shapes` (from find_shapes) held at one end from the past (`back`) and at
-    the other from the future (`ahead`), both from anchor_ends(), that do not move like
-    stars, or None."""
-    joined = [(q[0], q[1]) for q, b, f in zip(shapes, back, ahead)
-              if (b[0] and f[1]) or (b[1] and f[0])]
+        return None
+    ends = [v for l in lines for v in (l[:2], l[2:4])] + [e for q in others for e in (q[2], q[3])]
+    if not ends:
+        return None
+    ends = np.array(ends, float)
+    joined = [(xs, ys) for xs, ys, e0, e1 in shapes
+              if min(np.linalg.norm(ends - e0, axis=1).min(),
+                     np.linalg.norm(ends - e1, axis=1).min()) < SHAPE_REACH]
     if not joined:
         return None
     stars = list((pool.map if pool else map)(lambda q: moves_like_stars(triple, *q), joined))
@@ -1267,8 +1251,6 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
     step_count("turbo.star_length", "unknown" if longest_star is None else f"{longest_star:.0f} px")
     workers = max(2, min(4, os.cpu_count() or 2))
     window = workers + 2
-    if link_frames:
-        window += SHAPE_RUN     # the main loop looks this far ahead; the workers stay busy past it
     cache = {}
     tasks = {}
     result = None
@@ -1365,7 +1347,7 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
         for i in range(min(window, n)):
             submit(i)
         last = []
-        held_shapes, held_back = [], []     # the photo before: its shapes and how they are held
+        before_shapes = []                  # the shapes of the photo before
         for i in range(n):
             a, planes, tracks, keep, short, reg, (noise, log), triple, shapes, colour = tasks.pop(i).result()
             near = last
@@ -1415,20 +1397,11 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                     tracks = tracks + beside
                     for q in beside:
                         note(log, 'added: second line beside a trail', q)
-                later = [tasks[i + k].result() for k in range(1, SHAPE_RUN + 1) if i + k in tasks]
                 with timed("turbo.shape_rule"):
-                    # Held from the past: by the photo before. From the future: by up to
-                    # SHAPE_RUN photos after, worked back towards this one.
-                    back = anchor_ends(shapes, before_lines, held_shapes, held_back)
-                    later_shapes, held = [], []
-                    for k in range(len(later) - 1, -1, -1):
-                        lines = later[k][2] + later[k][4]           # caught lines of photo i+k+1
-                        mine = later[k - 1][8] if k else shapes      # shapes of photo i+k
-                        held = anchor_ends(mine, lines, later_shapes, held)
-                        later_shapes = mine
-                    ahead = held if later else [[0, 0] for _ in shapes]
-                    held_shapes, held_back = shapes, back
-                    found = joined_shapes(triple, shapes, back, ahead, side)
+                    after_shapes = nxt[8] if i + 1 < n else []
+                    found = joined_shapes(triple, shapes, before_lines + after_lines,
+                                          before_shapes + after_shapes, side)
+                    before_shapes = shapes
                 if found is not None:
                     reg = found if reg is None else c.max(found, c.resize(
                         reg, (found.shape[1], found.shape[0]), interpolation=c.INTER_NEAREST))
