@@ -2,6 +2,16 @@
 
 ---
 
+## v3.35-beta
+TURBO catches more dashed and red plane trails. The Frame Range grips now move one at a time.
+
+- **Fixed: TURBO could leave short rows of red dots from a flashing plane light.**
+- **Fixed: TURBO could leave dashes that were missed in several photos in a row, or at the very start or end of a trail.** A new shape in the sky now only needs a matching piece in the photo before or after, not both.
+- **Fixed: on the Main page, dragging one Frame Range grip could drag the other with it.** Each grip now moves only itself, and the frame count follows.
+- **Smoke tests:** 1,252 passing.
+
+---
+
 ## v3.34-beta
 TURBO catches wide plane trails on quiet nights and gets going sooner. Canon raw photos now get the camera pause warning.
 
