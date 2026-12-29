@@ -2,6 +2,15 @@
 
 ---
 
+## v3.36-beta
+TURBO catches faint red plane trails that are too weak to see in any one photo.
+
+- **New: TURBO removes faint red trails by following them from photo to photo.** When short red pieces in three photos in a row line up, it works out where the next one should be and looks there. Red and orange stars, which move with the other stars, are left alone.
+- **This takes a little longer:** usually a few seconds, and more on very long sets. It can also use up to about 1 GB more memory.
+- **Smoke tests:** 1,257 passing.
+
+---
+
 ## v3.35-beta
 TURBO catches more dashed and red plane trails. The Frame Range grips now move one at a time.
 
