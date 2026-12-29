@@ -911,7 +911,9 @@ def stack_max(result, a):
 # bright, long and thin in the sky meets a caught line in the frame before at one end and
 # one in the frame after at the other, it is the same object, whatever its shape.
 SHAPE_BRIGHT = 25           # levels above both neighbouring frames
-SHAPE_LENGTH = 40           # shortest shape, pixels
+SHAPE_LENGTH = 40           # shortest shape, pixels; lower on nights with small stars
+SHAPE_STARS = 3             # times the star length: longer than this is not a star
+SHAPE_RUN = 3               # most missed dashes in a row a caught line can vouch for
 SHAPE_WIDTH = 18            # area may be at most this times the length
 SHAPE_REACH = 60            # how close an end must come to the neighbour frame's line
 
@@ -947,7 +949,110 @@ def moves_like_stars(triple, xs, ys):
     return bool((there(before, -1) & there(after, 1))[core].mean() > .6)
 
 
-def find_shapes(triple, ground_mask):
+# ---- How long the real stars are ----
+# star_length() above takes every small bright thing in the sky, so gaps between branches and
+# pieces of planes count as stars. Here a speck counts only if the sky around it is open and
+# even, it is there again (moved like the sky) in the photos before and after, and it is not
+# still in the same spot much later.
+STAR_SAMPLE = 1500          # specks examined per photo; plenty for a percentile
+STAR_ENOUGH = 200           # fewer real stars than this and the length is not trusted
+STAR_RING = 14              # pixels of sky looked at around a speck
+
+
+def _specks(gray, ground_mask):
+    """Small bright things as rows of (x, y, length, width, bx, by, bw, bh), and the lit mask."""
+    d = c.subtract(gray, c.blur(gray, (31, 31)))
+    if ground_mask is not None:
+        d[c.dilate(ground_mask, np.ones((41, 41), np.uint8)) > 0] = 0
+    level = max(20, 3 * int(np.percentile(d[::11, ::11], 95)))
+    lit = c.compare(d, level, c.CMP_GT)
+    contours, _ = c.findContours(lit, c.RETR_EXTERNAL, c.CHAIN_APPROX_SIMPLE)
+    rows = []
+    for shape in contours:
+        if len(shape) < 3:
+            continue
+        (x, y), size, _angle = c.minAreaRect(shape)
+        wide, long = sorted(size)
+        rows.append((x, y, long + 1, wide, *c.boundingRect(shape)))
+    return np.array(rows, float).reshape(-1, 8), lit
+
+
+def _grain(gray, ground_mask):
+    """How much empty sky varies on its own: the typical 64 px patch."""
+    h, w = gray.shape
+    spread = [np.subtract(*np.percentile(gray[y:y + 64, x:x + 64], (95, 5)))
+              for y in range(0, h - 64, 96) for x in range(0, w - 64, 96)
+              if ground_mask is None or not ground_mask[y:y + 64, x:x + 64].any()]
+    return float(np.median(spread)) if spread else 0.0
+
+
+def _sky_moves(before, after, ground_mask):
+    """Rows of (x, y, dx, dy): how far the sky moves per photo around (x, y)."""
+    if ground_mask is not None:
+        before, after = [c.subtract(im, ground_mask) for im in (before, after)]
+    h, w = before.shape
+    out = []
+    if min(h, w) >= 768:
+        window = c.createHanningWindow((768, 768), c.CV_32F)
+        for y in np.unique(np.linspace(0, h - 768, 4).astype(int)):
+            for x in np.unique(np.linspace(0, w - 768, 6).astype(int)):
+                a, z = [np.clip(t - c.blur(t, (31, 31)) - 8, 0, 40) for t in
+                        (im[y:y + 768, x:x + 768].astype(np.float32) for im in (before, after))]
+                if np.count_nonzero(a) < 200 or np.count_nonzero(z) < 200:
+                    continue
+                (dx, dy), response = c.phaseCorrelate(a, z, window)
+                if response > .05 and np.hypot(dx, dy) / 2 >= .4:
+                    out.append((x + 384, y + 384, dx / 2, dy / 2))
+    return np.array(out, float).reshape(-1, 4)
+
+
+def real_star_length(frames, ground_mask):
+    """The length 95 in 100 real stars stay under, in pixels, or None if it cannot be told."""
+    n = len(frames)
+    middles = sorted({max(1, min(n - 2, int(n * f))) for f in (.25, .5, .75)})
+    sizes = []
+    with ThreadPoolExecutor(max(2, min(4, os.cpu_count() or 2))) as pool:
+        def gray(k):
+            return load(frames[k])[1]
+        for i in middles:
+            before, photo, after = pool.map(gray, (i - 1, i, i + 1))
+            shape = photo.shape if ground_mask is None else ground_mask.shape
+            if not before.shape == photo.shape == after.shape == shape:
+                continue
+            moves = _sky_moves(before, after, ground_mask)
+            if not len(moves):
+                continue
+            (B, _), (P, lit), (A, _) = pool.map(lambda im: _specks(im, ground_mask), (before, photo, after))
+            if not len(B) or not len(P) or not len(A):
+                continue
+            # A photo late enough for the sky to have moved 20 pixels: what has not moved is not a star.
+            step = float(np.median(np.hypot(moves[:, 2], moves[:, 3])))
+            far = int(np.ceil(20 / max(step, .4)))
+            k = i + far if i + far < n else i - far
+            later = _specks(gray(k), ground_mask)[0] if 0 <= k < n and far > 1 else P[:0]
+            limit = max(14, 1.3 * _grain(photo, ground_mask))
+            near = c.dilate(lit, np.ones((7, 7), np.uint8))
+            small = P[P[:, 3] <= 13]
+            for x, y, long, _w, bx, by, bw, bh in small[::max(1, len(small) // STAR_SAMPLE)]:
+                v = moves[np.argmin(np.hypot(moves[:, 0] - x, moves[:, 1] - y)), 2:]
+
+                def there(others, at, reach):
+                    close = (others[:, 0] - at[0]) ** 2 + (others[:, 1] - at[1]) ** 2 <= reach * reach
+                    return bool((np.abs(others[close, 2] - long) <= 3 + .35 * long).any())
+                if not (there(B, (x - v[0], y - v[1]), 4 + .25 * long)
+                        and there(A, (x + v[0], y + v[1]), 4 + .25 * long)):
+                    continue
+                if len(later) and there(later, (x, y), 4):
+                    continue
+                box = np.s_[max(0, int(by) - STAR_RING):int(by + bh) + STAR_RING,
+                            max(0, int(bx) - STAR_RING):int(bx + bw) + STAR_RING]
+                sky = photo[box][near[box] == 0]
+                if sky.size >= 50 and np.subtract(*np.percentile(sky, (95, 5))) <= limit:
+                    sizes.append(long)
+    return float(np.percentile(sizes, 95)) if len(sizes) >= STAR_ENOUGH else None
+
+
+def find_shapes(triple, ground_mask, shortest=SHAPE_LENGTH):
     """The bright, long, thin shapes of a frame, as (xs, ys, one end, other end).
     `triple` is (before, this, after), full size. Needs no other frame's lines, so it
     runs on the worker threads."""
@@ -958,7 +1063,7 @@ def find_shapes(triple, ground_mask):
     bright = c.morphologyEx(bright, c.MORPH_CLOSE, np.ones((5, 5), np.uint8))
     _, lab, st, _ = c.connectedComponentsWithStats(bright)
     size = np.hypot(st[:, 2], st[:, 3])
-    good = (size >= SHAPE_LENGTH) & (st[:, 4] <= SHAPE_WIDTH * size)
+    good = (size >= shortest) & (st[:, 4] <= SHAPE_WIDTH * size)
     good[0] = False
     out = []
     for k in np.flatnonzero(good):
@@ -971,19 +1076,37 @@ def find_shapes(triple, ground_mask):
     return out
 
 
-def joined_shapes(triple, shapes, prev, nxt, pool=None):
-    """Mask of the `shapes` (from find_shapes) that join the lines `prev` (frame before)
-    to the lines `nxt` (frame after) and do not move like stars, or None."""
-    if not shapes or not len(prev) or not len(nxt):
+def anchor_ends(shapes, lines, others=(), other_anchors=()):
+    """For each shape, how each of its two ends is held from one side in time: 1 if it meets a
+    caught line in the neighbouring photo, k + 1 if it meets a shape there whose far end is
+    held at k (up to SHAPE_RUN), 0 if not held."""
+    out = [[0, 0] for _ in shapes]
+    if not shapes:
+        return out
+    caught = np.array([v for l in lines for v in (l[:2], l[2:4])], float).reshape(-1, 2)
+    # For every held shape there: the end that faces us, and how far down the run it is.
+    facing = [(s[3 - kk], held + 1) for s, anchor in zip(others, other_anchors)
+              for kk, held in enumerate(anchor) if held and held < SHAPE_RUN]
+    points = np.array([f[0] for f in facing], float).reshape(-1, 2)
+    for n, (_xs, _ys, e0, e1) in enumerate(shapes):
+        for k, end in enumerate((e0, e1)):
+            if len(caught) and np.min(np.linalg.norm(caught - end, axis=1)) < SHAPE_REACH:
+                out[n][k] = 1
+            elif len(points):
+                close = np.flatnonzero(np.linalg.norm(points - end, axis=1) < SHAPE_REACH)
+                if len(close):
+                    out[n][k] = min(facing[j][1] for j in close)
+    return out
+
+
+def joined_shapes(triple, shapes, back, ahead, pool=None):
+    """Mask of the `shapes` (from find_shapes) held at one end from the past (`back`) and at
+    the other from the future (`ahead`), both from anchor_ends(), that do not move like
+    stars, or None."""
+    joined = [(q[0], q[1]) for q, b, f in zip(shapes, back, ahead)
+              if (b[0] and f[1]) or (b[1] and f[0])]
+    if not joined:
         return None
-    ends = lambda lines: np.array([v for l in lines for v in (l[:2], l[2:4])], float)
-    a, z = ends(prev), ends(nxt)
-
-    def near(point, points):
-        return np.min(np.linalg.norm(points - point, axis=1)) < SHAPE_REACH
-
-    joined = [(xs, ys) for xs, ys, e0, e1 in shapes
-              if (near(e0, a) and near(e1, z)) or (near(e1, a) and near(e0, z))]
     stars = list((pool.map if pool else map)(lambda q: moves_like_stars(triple, *q), joined))
     keep = [q for q, star in zip(joined, stars) if not star]
     if len(joined) > len(keep):
@@ -1134,9 +1257,18 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
     g, gm = ground(mask_path, first[3].shape)
     with timed("turbo.star_length"):
         longest_star = star_length(frames, g)
+    shape_length = SHAPE_LENGTH
+    if link_frames:
+        with timed("turbo.real_star"):
+            real = real_star_length(frames, g)
+        step_count("turbo.real_star", "unknown" if real is None else f"{real:.0f} px")
+        if real is not None:
+            shape_length = min(SHAPE_LENGTH, SHAPE_STARS * real)
     step_count("turbo.star_length", "unknown" if longest_star is None else f"{longest_star:.0f} px")
     workers = max(2, min(4, os.cpu_count() or 2))
     window = workers + 2
+    if link_frames:
+        window += SHAPE_RUN     # the main loop looks this far ahead; the workers stay busy past it
     cache = {}
     tasks = {}
     result = None
@@ -1211,7 +1343,7 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
         shapes = []
         if link_frames:
             with timed("turbo.shape_find"):
-                shapes = find_shapes((a[1], x[1], z[1]), g)
+                shapes = find_shapes((a[1], x[1], z[1]), g, shape_length)
         planes = red_planes(a[0], x[0], z[0], g)
         for q in planes:
             note(log, 'added: coloured flashes in a row', q)
@@ -1233,6 +1365,7 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
         for i in range(min(window, n)):
             submit(i)
         last = []
+        held_shapes, held_back = [], []     # the photo before: its shapes and how they are held
         for i in range(n):
             a, planes, tracks, keep, short, reg, (noise, log), triple, shapes, colour = tasks.pop(i).result()
             near = last
@@ -1282,8 +1415,20 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                     tracks = tracks + beside
                     for q in beside:
                         note(log, 'added: second line beside a trail', q)
+                later = [tasks[i + k].result() for k in range(1, SHAPE_RUN + 1) if i + k in tasks]
                 with timed("turbo.shape_rule"):
-                    found = joined_shapes(triple, shapes, before_lines, after_lines, side)
+                    # Held from the past: by the photo before. From the future: by up to
+                    # SHAPE_RUN photos after, worked back towards this one.
+                    back = anchor_ends(shapes, before_lines, held_shapes, held_back)
+                    later_shapes, held = [], []
+                    for k in range(len(later) - 1, -1, -1):
+                        lines = later[k][2] + later[k][4]           # caught lines of photo i+k+1
+                        mine = later[k - 1][8] if k else shapes      # shapes of photo i+k
+                        held = anchor_ends(mine, lines, later_shapes, held)
+                        later_shapes = mine
+                    ahead = held if later else [[0, 0] for _ in shapes]
+                    held_shapes, held_back = shapes, back
+                    found = joined_shapes(triple, shapes, back, ahead, side)
                 if found is not None:
                     reg = found if reg is None else c.max(found, c.resize(
                         reg, (found.shape[1], found.shape[0]), interpolation=c.INTER_NEAREST))

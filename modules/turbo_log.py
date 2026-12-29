@@ -10,6 +10,7 @@ import os
 STEP_NAMES = (
     ("turbo.load", "Reading photos"),
     ("turbo.star_length", "Measuring star length"),
+    ("turbo.real_star", "Measuring real stars"),
     ("turbo.red_dots", "Short red dot rows"),
     ("turbo.find", "Finding trails"),
     ("turbo.follow", "Following trails between photos"),

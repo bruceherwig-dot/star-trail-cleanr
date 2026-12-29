@@ -117,7 +117,8 @@ def test_an_arc_joining_trails_is_taken_and_a_star_is_spared():
     nxt = [[*ends[1], 500, 600, 6]]
     def run(prev, nxt):
         triple = (before, frame, after)
-        return fp.joined_shapes(triple, fp.find_shapes(triple, None), prev, nxt)
+        shapes = fp.find_shapes(triple, None)
+        return fp.joined_shapes(triple, shapes, fp.anchor_ends(shapes, prev), fp.anchor_ends(shapes, nxt))
     found = run(prev, nxt)
     assert found is not None and found[450, 470] == 255
     assert run(prev, []) is None   # one side only
@@ -126,6 +127,21 @@ def test_an_arc_joining_trails_is_taken_and_a_star_is_spared():
         cv2.line(im, (200 + shift, 200), (290 + shift, 200), 250, 5)
     again = run([[100, 200, 196, 200, 6]], [[294, 200, 400, 200, 6]])
     assert again is None
+
+
+def test_a_caught_line_vouches_along_a_run_of_missed_dashes():
+    import fast_preview as fp
+    dash = lambda x: (None, None, np.array([x, 100.0]), np.array([x + 100.0, 100.0]))
+    first, second = [dash(100)], [dash(208)]            # two missed dashes, back to back
+    before = [[20, 100, 92, 100, 6]]                    # caught in the photo before the first
+    after = [[316, 100, 400, 100, 6]]                   # caught in the photo after the second
+    back1 = fp.anchor_ends(first, before)
+    ahead2 = fp.anchor_ends(second, after)
+    ahead1 = fp.anchor_ends(first, [], second, ahead2)
+    back2 = fp.anchor_ends(second, [], first, back1)
+    assert back1[0] == [1, 0] and ahead1[0] == [0, 2]
+    assert back2[0] == [2, 0] and ahead2[0] == [0, 1]
+    assert fp.anchor_ends(first, [], second, [[0, 0]])[0] == [0, 0]     # nothing to vouch for it
 
 
 def test_a_short_red_row_is_a_plane_unless_it_hugs_a_star():
@@ -148,5 +164,6 @@ if __name__ == "__main__":
     test_orange_smooth_sky_is_not_glow_but_fire_is()
     test_following_walks_round_a_curve()
     test_an_arc_joining_trails_is_taken_and_a_star_is_spared()
+    test_a_caught_line_vouches_along_a_run_of_missed_dashes()
     test_a_short_red_row_is_a_plane_unless_it_hugs_a_star()
     print("ok")
