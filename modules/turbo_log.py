@@ -16,13 +16,18 @@ STEP_NAMES = (
     ("turbo.follow", "Following trails between photos"),
     ("turbo.side_line", "Second lines beside trails"),
     ("turbo.shape_rule", "Curved trails"),
+    ("turbo.faint_red", "Faint red trails"),
     ("turbo.remove_and_stack", "Removing and stacking"),
     ("turbo.reverse", "Removed Trails picture"),
     ("turbo.save", "Saving the picture"),
 )
 # Measured inside another step above, so they are indented under it.
 INSIDE = (("turbo.shape_find", "of which curved shapes", "turbo.find"),
-          ("turbo.bright_dash", "of which bright dashes", "turbo.find"))
+          ("turbo.bright_dash", "of which bright dashes", "turbo.find"),
+          ("turbo.faint_red_find", "of which faint red pieces", "turbo.find"),
+          ("turbo.faint_red_stars", "of which star checks", "turbo.faint_red"),
+          ("turbo.faint_red_predict", "of which predicting pieces", "turbo.faint_red"),
+          ("turbo.faint_red_reread", "of which restacking reads", "turbo.faint_red"))
 
 
 def _took(seconds):

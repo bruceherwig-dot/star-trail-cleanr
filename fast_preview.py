@@ -45,12 +45,15 @@ import os
 import sys
 import time
 import traceback
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
 import cv2
 import cv2 as c
 import numpy as np
 
+from modules import faint_red
 from modules.step_timer import count as step_count, snapshot, step as timed
 
 OUT_NAME = "STC_fast_preview.jpg"
@@ -481,11 +484,11 @@ def flash_spots(channel, g):
     return centres[ok]
 
 
-def red_dot_rows(a, d, new, g):
+def red_dot_rows(a, d, new, g, red=None):
     """Short tight rows of red dots, as track entries. A plane's light can give only a few dots
     in one frame, too short for the row rule above. `new` is the light in neither neighbour."""
-    blue, green, red = c.split(new)
-    red = c.subtract(red, c.max(blue, green))
+    if red is None:
+        red = faint_red.red_light(None, None, None, None, new)
     spot = c.compare(red, max(RED_DOT, int(3 * np.percentile(red[::7, ::7], 99.5))), c.CMP_GT)
     if g is not None:
         c.subtract(spot, g, spot)
@@ -528,17 +531,20 @@ def red_dot_rows(a, d, new, g):
     return rows
 
 
-def red_planes(a, b, d, g):
+def red_planes(a, b, d, g, new=None, red_only=None):
     """`a`, `b`, `d` are the colour frames before, this one and after; `g` the painted ground.
     Returns track entries [x, y, X, Y, half_width] for every row of red or green flashes.
     (White flashes are left to the other rules: a single new white dot can be any star.)"""
-    new = c.subtract(b, c.max(a, d))
+    if new is None:
+        new = c.subtract(b, c.max(a, d))
+    if red_only is None:
+        red_only = faint_red.red_light(None, None, None, None, new)
     blue, green, red = c.split(new)
     found = []
-    for channel in (c.subtract(red, c.max(blue, green)), c.subtract(green, c.max(blue, red))):
+    for channel in (red_only, c.subtract(green, c.max(blue, red))):
         found += flash_rows(new, flash_spots(channel, g))
     with timed("turbo.red_dots"):
-        short = red_dot_rows(a, d, new, g)
+        short = red_dot_rows(a, d, new, g, red_only)
     if short:
         step_count("turbo.red_dots", "rows", len(short))
     return found + short
@@ -1226,6 +1232,107 @@ def bright_dashes(r, t, longest_star, triple=None):
     return found
 
 
+FAINT_GREY_BYTES = 1_000_000_000     # most memory the second look at faint red lines may hold
+
+
+class ReadAhead:
+    """Photos loaded several at once, the last `keep` of them held."""
+    def __init__(self, frames, pool, keep):
+        self.frames, self.pool, self.keep, self.held = frames, pool, keep, OrderedDict()
+
+    def want(self, *numbers):
+        for i in numbers:
+            if 0 <= i < len(self.frames):
+                if i not in self.held:
+                    step_count("turbo.faint_red", "photos_read_again")
+                    self.held[i] = self.pool.submit(load, self.frames[i])
+                self.held.move_to_end(i)
+        while len(self.held) > self.keep:
+            self.held.popitem(last=False)
+
+    def get(self, i):
+        self.want(i)
+        return self.held[i].result()
+
+
+def faint_lines(frames, found, ground_mask, size, workers=4):
+    """The faint red trails of the whole night (modules/faint_red.py): {photo: [(end, end)]}."""
+    n = len(frames)
+    chains = faint_red.chains(found)
+    if not chains:
+        return {}
+
+    def neighbours(i):
+        return (i - 1 if i else 1), i, (i + 1 if i < n - 1 else i - 1)
+
+    def read_grey(i):
+        step_count("turbo.faint_red", "photos_read_again")
+        return load(frames[i])[1]
+
+    def is_star(chain, greys):
+        grey = greys.__getitem__
+        # A majority of the pieces decides; counting stops as soon as it cannot change.
+        stars, needed = 0, len(chain) // 2 + 1
+        for k, (i, e0, e1) in enumerate(chain):
+            if stars >= needed or stars + len(chain) - k < needed:
+                break
+            along = np.linspace(0, 1, int(np.linalg.norm(e1 - e0)) + 1)[:, None]
+            xs, ys = np.round(e0 + along * (e1 - e0)).astype(int).T
+            xs = np.clip(xs, 0, grey(i).shape[1] - 1)
+            ys = np.clip(ys, 0, grey(i).shape[0] - 1)
+            stars += moves_like_stars(tuple(grey(j) for j in neighbours(i)), xs, ys)
+        return stars >= needed or faint_red.goes_with_the_stars(chain, grey, n, star_motion)
+
+    star = [False] * len(chains)
+    room = max(16, FAINT_GREY_BYTES // (size[0] * size[1]))
+    with ThreadPoolExecutor(workers) as readers, ThreadPoolExecutor(workers) as checkers:
+        with timed("turbo.faint_red_stars"):
+            # Chains are checked in groups that share photos: each photo of a group is read
+            # once, several at a time, and the group's chains are checked side by side.
+            greys, batch, need = {}, [], set()
+
+            def check():
+                greys_now = {i: greys[i] for i in need if i in greys}
+                greys.clear()
+                greys.update(greys_now)
+                missing = sorted(need - set(greys))
+                greys.update(zip(missing, readers.map(read_grey, missing)))
+                for number, result in zip(batch, checkers.map(lambda k: is_star(chains[k], greys), batch)):
+                    star[number] = result
+
+            for number in sorted(range(len(chains)), key=lambda k: chains[k][0][0]):
+                mine = {j for i, _, _ in chains[number] for j in neighbours(i)}
+                if batch and len(need | mine) > room:
+                    check()
+                    batch, need = [], set()
+                batch.append(number)
+                need |= mine
+            check()
+            greys.clear()
+
+        photos = ReadAhead(frames, readers, 8)
+
+        @lru_cache(maxsize=4)
+        def red(i):
+            a, x, z = neighbours(i)
+            photos.want(a, x, z)
+            return faint_red.red_light(photos.get(x)[0], photos.get(a)[0], photos.get(z)[0], ground_mask)
+
+        out = {}
+        for number, chain in enumerate(chains):
+            if star[number]:
+                step_count("turbo.faint_red", "spared_as_star")
+                continue
+            with timed("turbo.faint_red_predict"):
+                more = faint_red.predict(chain, n, red)
+            step_count("turbo.faint_red", "trails")
+            if more:
+                step_count("turbo.faint_red", "pieces_predicted", len(more))
+            for i, lines in faint_red.with_gaps(chain, more).items():
+                out.setdefault(i, []).extend(lines)
+    return out
+
+
 def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=False, reverse=None):
     """Stack `frames` (ordered paths) with the single-frame lines taken out. Returns
     the stack at the frames' own depth. `progress(done, total)` is called per frame.
@@ -1322,14 +1429,18 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
         reg, _shapes = bright_regions(o)
         if reg is not None and gm is not None:
             reg = c.subtract(reg, gm)       # never inside the painted foreground
-        shapes = []
+        shapes, faint = [], []
+        new = c.subtract(x[0], c.max(a[0], z[0]))          # the light in neither neighbour
+        red_only = faint_red.red_light(None, None, None, None, new)
         if link_frames:
+            with timed("turbo.faint_red_find"):
+                faint = faint_red.pieces(red_only, g)
             with timed("turbo.shape_find"):
                 shapes = find_shapes((a[1], x[1], z[1]), g, shape_length)
-        planes = red_planes(a[0], x[0], z[0], g)
+        planes = red_planes(a[0], x[0], z[0], g, new, red_only)
         for q in planes:
             note(log, 'added: coloured flashes in a row', q)
-        return x[3], planes, tracks, protect(a[1], x[1], z[1], tracks + short + planes), short, reg, (t, log), ((a[1], x[1], z[1]) if link_frames else None), shapes, ((a[0], x[0], z[0]) if reverse is not None else None)
+        return x[3], planes, tracks, protect(a[1], x[1], z[1], tracks + short + planes), short, reg, (t, log), ((a[1], x[1], z[1]) if link_frames else None), shapes, ((a[0], x[0], z[0]) if reverse is not None else None), faint
 
     with ThreadPoolExecutor(workers) as pool, ThreadPoolExecutor(workers) as side:
         def get(i):
@@ -1348,8 +1459,10 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
             submit(i)
         last = []
         before_shapes = []                  # the shapes of the photo before
+        faint_found, gone = [], {}          # faint red pieces, and what each photo had removed
         for i in range(n):
-            a, planes, tracks, keep, short, reg, (noise, log), triple, shapes, colour = tasks.pop(i).result()
+            a, planes, tracks, keep, short, reg, (noise, log), triple, shapes, colour, faint = tasks.pop(i).result()
+            faint_found.append(faint)
             near = last
             before_lines, after_lines = last, []
             seeds_next = []
@@ -1437,6 +1550,8 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                                     own = (at, light)    # already in the middle frame: not to be added twice
                             step_count("turbo.reverse", "frames_with_trails", 1)
                         a[at] = 0
+                        if link_frames:
+                            gone[i] = np.ravel_multi_index(at, m.shape).astype(np.int64)
                 if result is None:
                     result = a.copy()
                 else:
@@ -1448,6 +1563,48 @@ def fast_stack(frames, mask_path=None, progress=None, report=None, link_frames=F
                 report(i, removed, noise, log)
             if progress:
                 progress(i + 1, n)
+    if link_frames:
+        with timed("turbo.faint_red"):
+            lines = faint_lines(frames, faint_found, g, size0, workers)
+            if lines:
+                # A lighten stack cannot be undone, so the pixels under these lines are
+                # stacked again from every photo.
+                masks = {}
+                for i, segments in lines.items():
+                    m = np.zeros(size0, np.uint8)
+                    for p0, p1 in segments:
+                        c.line(m, tuple(int(v) for v in np.round(p0)), tuple(int(v) for v in np.round(p1)), 255, 7)
+                    if g is not None:
+                        c.subtract(m, g, m)
+                    masks[i] = np.flatnonzero(m)
+                where = np.unique(np.concatenate(list(masks.values())))
+                at = np.unravel_index(where, size0)
+                again = np.zeros_like(result[at])
+                with ThreadPoolExecutor(workers) as readers:
+                    photos = ReadAhead(frames, readers, workers + 3)
+                    for i in range(n):
+                        with timed("turbo.faint_red_reread"):
+                            photos.want(*range(i, i + workers + 1))
+                            photo = photos.get(i)
+                        values = photo[3][at]
+                        if values.dtype != again.dtype:     # 8-bit photo in a 16-bit stack
+                            values = values.astype(np.uint16) * 257
+                        mine = masks.get(i)
+                        if mine is not None and reverse is not None:
+                            yx = np.unravel_index(mine, size0)
+                            before = photos.get(i - 1 if i else 1)[0]
+                            after = photos.get(i + 1 if i < n - 1 else i - 1)[0]
+                            light = reverse_light(photo[0], before, after, yx)
+                            if lights is None:
+                                lights = np.zeros_like(photo[0])
+                            lights[yx] = np.maximum(lights[yx], light)
+                            if i == middle:     # already in the middle photo: not to be added twice
+                                base[yx] -= np.minimum(base[yx], light)
+                        for removed_here in (gone.get(i), mine):
+                            if removed_here is not None:
+                                values[np.isin(where, removed_here)] = 0
+                        np.maximum(again, values, out=again)
+                result[at] = again
     if reverse is not None:
         if own is not None:
             at, light = own
