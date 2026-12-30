@@ -1100,6 +1100,7 @@ def run_on_folder(cleaned_dir, names, stack, fg_mask, read_path, say=print, thre
         sky = FlashResult()
         sky.bail = "of an unexpected error (%s)" % type(e).__name__
         out = stack
+        say("STC_WARN: The search for flashes and blinking dots in the sky didn't finish.")
 
     try:
         with step_timer.step("ground.find"):
@@ -1112,6 +1113,7 @@ def run_on_folder(cleaned_dir, names, stack, fg_mask, read_path, say=print, thre
     except Exception as e:
         ground = GroundResult()
         ground.bail = "of an unexpected error (%s)" % type(e).__name__
+        say("STC_WARN: The search for colored specks on the ground didn't finish.")
 
     lines, counts = plain_summary(sky, rstats, ground, gstats)
     for m in marker_lines(lines, counts):

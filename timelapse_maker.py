@@ -172,6 +172,8 @@ def _open_writer(out_path, fps, tw, th, quality=DEFAULT_QUALITY):
         return _W()
     except Exception as e:
         print(f"  (bundled ffmpeg unavailable: {e}; using OpenCV writer)", flush=True)
+        print("STC_WARN: The video was saved at a lower quality than you picked, because "
+              "the usual video tool wouldn't start.", flush=True)
         vw = cv2.VideoWriter(out_path, cv2.VideoWriter_fourcc(*"avc1"), fps, (tw, th))
         if not vw.isOpened():
             vw = cv2.VideoWriter(out_path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (tw, th))
@@ -238,9 +240,11 @@ def render(frames_dir, out_path, size_key="4k", fps=30, style="plain",
     acc = None          # the running star-accumulation stack
     n = len(frames)
     written = 0
+    left_out = 0
     for i, f in enumerate(frames):
         img = robust_imread(f)  # BGR uint8/uint16
         if img is None:
+            left_out += 1
             continue
         if img.dtype != np.uint8:
             img = np.clip(img / 256.0, 0, 255).astype(np.uint8) if img.max() > 255 else img.astype(np.uint8)
@@ -281,6 +285,9 @@ def render(frames_dir, out_path, size_key="4k", fps=30, style="plain",
     if written < 2:
         print("ERROR: too few readable frames to build a timelapse", flush=True)
         return 2
+    if left_out:
+        what = "1 photo couldn't be read and was" if left_out == 1 else f"{left_out} photos couldn't be read and were"
+        print(f"STC_WARN: {what} left out.", flush=True)
     print(f"TIMELAPSE_DONE: {out_path}", flush=True)
     return 0
 

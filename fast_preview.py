@@ -889,9 +889,10 @@ def ground(path, shape):
     try:
         m = c.imdecode(np.fromfile(path, np.uint8), 0)
     except Exception:
-        return None, None
+        m = None
     if m is None:
-        return None, None
+        # Carrying on would take trails out of the ground the person painted to protect.
+        raise ValueError("The saved foreground mask couldn't be read. Open the mask and save it again.")
     if m.shape != tuple(shape[:2]):
         m = c.resize(m, (shape[1], shape[0]), interpolation=c.INTER_NEAREST)
     g = c.compare(m, 0, c.CMP_GT)
@@ -1690,6 +1691,8 @@ def main(argv=None):
                 os.replace(extra, args.reverse_as)
             except Exception as e:
                 print(f"turbo.reverse: the Removed Trails picture was not saved: {e}", flush=True)
+                print("STC_WARN: The Removed Trails picture couldn't be saved. Your TURBO "
+                      "picture was saved.", flush=True)
         tell()
         print(f"FASTPREVIEW_TIME {time.perf_counter() - start:.1f}", flush=True)
         print(f"FASTPREVIEW_DONE {out}", flush=True)

@@ -333,6 +333,63 @@ def _open_folder_in_file_manager(path):
         return False
 
 
+def _notice_html(lines):
+    """Plain sentences as one orange notice for a label (the app's own notice orange)."""
+    import html
+    return (f"<span style='color:{BRAND_NOTICE_ORANGE}'>"
+            + "<br>".join(html.escape(l) for l in lines if l) + "</span>")
+
+
+def _worker_note(line, warns):
+    """Read a builder's message for the person. "STC_WARN: sentence" is added to
+    `warns`; "STC_ERROR: sentence" is returned as the reason the job failed."""
+    if line.startswith("STC_WARN:"):
+        note = line.split(":", 1)[1].strip()
+        if note and note not in warns:
+            warns.append(note)
+    elif line.startswith("STC_ERROR:"):
+        return line.split(":", 1)[1].strip()
+    return ""
+
+
+class _StallWatch:
+    """Calls `on_stall` once when a running job has said nothing for `seconds`. It only
+    warns: a slow drive or a huge photo can be slow and still finish."""
+
+    def __init__(self, parent, seconds, on_stall):
+        self.seconds, self.on_stall = seconds, on_stall
+        self._last, self._told = 0.0, False
+        self._timer = QTimer(parent)
+        self._timer.timeout.connect(self.check)
+
+    def start(self):
+        self.beat()
+        self._timer.start(5000)
+
+    def beat(self):
+        """The job said something: start counting again."""
+        self._last, self._told = time.monotonic(), False
+
+    def stop(self):
+        self._timer.stop()
+
+    def check(self):
+        if not self._told and time.monotonic() - self._last >= self.seconds:
+            self._told = True
+            self.on_stall()
+
+
+def _open_url(url):
+    """Hand a file or web address to the computer to open, and say so if it won't."""
+    from PySide6.QtGui import QDesktopServices
+    if QDesktopServices.openUrl(url):
+        return True
+    what = url.toLocalFile() or url.toString()
+    _log_app_error("open with the system", detail=what)
+    _warn_user("Couldn't open it", f"Your computer couldn't open:\n\n{what}")
+    return False
+
+
 def _publish_file(src, dest):
     """Put the finished TURBO picture at `dest` without ever leaving a half-written file there.
     The copy goes to a hidden temporary name beside the destination first, and only a complete
@@ -1186,7 +1243,7 @@ def _pre_window_update_check():
         box.setDefaultButton(update_btn)
         box.exec()
         if box.clickedButton() is update_btn:
-            QDesktopServices.openUrl(QUrl(result["download_url"]))
+            _open_url(QUrl(result["download_url"]))
             sys.exit(0)
         # User chose Continue — remember this release tag so we don't ask
         # again until something newer ships.
@@ -1230,7 +1287,7 @@ def _handle_launch_failure(exc):
         box.setDefaultButton(download_btn)
         box.exec()
         if box.clickedButton() is download_btn:
-            QDesktopServices.openUrl(QUrl(get_download_url()))
+            _open_url(QUrl(get_download_url()))
     except Exception:
         pass
 
@@ -3500,6 +3557,7 @@ class FastPreviewThread(QThread):
             self._args += ["--reverse-as", reverse_as]
         self._proc = None
         self._stopped = False
+        self.warns = []          # sentences the person should see when it finishes
         self.stats = {}          # the worker's last FASTPREVIEW_STATS, for the TURBO log
         self.output = []         # its last other lines, for the log of a failed run
 
@@ -3536,6 +3594,9 @@ class FastPreviewThread(QThread):
                         self.stats = json.loads(line[len("FASTPREVIEW_STATS "):])
                     except ValueError:
                         pass
+                    continue
+                if line.startswith("STC_WARN:"):
+                    _worker_note(line, self.warns)
                     continue
                 tail = (tail + [line])[-6:]
                 if not line.startswith("FASTPREVIEW"):
@@ -4297,7 +4358,7 @@ class MainWindow(QMainWindow):
             box.setDefaultButton(dl)
             box.exec()
             if box.clickedButton() is dl:
-                QDesktopServices.openUrl(QUrl(get_download_url()))
+                _open_url(QUrl(get_download_url()))
         except Exception:
             pass
 
@@ -4747,7 +4808,7 @@ class MainWindow(QMainWindow):
         elif self._update_download_url:
             from PySide6.QtCore import QUrl
             from PySide6.QtGui import QDesktopServices
-            QDesktopServices.openUrl(QUrl(self._update_download_url))
+            _open_url(QUrl(self._update_download_url))
 
     def _show_manual_update_dialog(self, tag):
         """Shown when the automatic update path (GitHub) was unreachable but our
@@ -4774,7 +4835,7 @@ class MainWindow(QMainWindow):
             box.setDefaultButton(openb)
             box.exec()
             if box.clickedButton() is openb:
-                QDesktopServices.openUrl(
+                _open_url(
                     QUrl("https://startrailcleanr.com/index.html#download"))
         except Exception:
             pass
@@ -5038,11 +5099,13 @@ class MainWindow(QMainWindow):
         SETTINGS.remove("pending_model_whatsnew")
 
     def _on_model_download_failed(self, err):
-        """Model download failed. Stay quiet (the existing model still works):
-        hide the card and let the check retry on the next launch. `err` is a
-        short error string, not shown to the user."""
-        # Silent fallback: hide the card, try again next launch.
+        """The model download the person asked for failed: say so (the model they have
+        still works). `err` is a short error string, not shown to the user."""
+        _log_app_error("model download failed", detail=err)
         self._model_card.setVisible(False)
+        _warn_user("The new detector didn't download",
+                   "Check your internet connection and try again the next time you open "
+                   "Star Trail CleanR. The one you have still works.")
 
     # ── NVIDIA "coming soon" banner ──────────────────────────────────────────
 
@@ -5269,13 +5332,13 @@ class MainWindow(QMainWindow):
         if box.clickedButton() is info_btn:
             from PySide6.QtCore import QUrl
             from PySide6.QtGui import QDesktopServices
-            QDesktopServices.openUrl(QUrl(_GPU_BUILD_URL))
+            _open_url(QUrl(_GPU_BUILD_URL))
 
     def _on_gpu_help_clicked(self):
         """Open the NVIDIA GPU-setup troubleshooting guide in the browser."""
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
-        QDesktopServices.openUrl(QUrl(_GPU_BUILD_URL))
+        _open_url(QUrl(_GPU_BUILD_URL))
 
     def _on_gpu_clear_clicked(self):
         """Settings "Clear GPU Support Files" link. After confirming, delete
@@ -6375,7 +6438,7 @@ class MainWindow(QMainWindow):
             f"?subject={_urlp.quote(subject)}"
             f"&body={_urlp.quote(body)}"
         )
-        _QDS.openUrl(_QUrl(mailto_url))
+        _open_url(_QUrl(mailto_url))
         self._community_status.setText("Email copied. Paste it anywhere.")
         QTimer.singleShot(
             3000, lambda: self._community_status.setText("")
@@ -7674,6 +7737,15 @@ class MainWindow(QMainWindow):
         self.worker.initial_estimate.connect(self._on_initial_estimate)
         self.worker.remaining_estimate.connect(self._on_remaining_estimate)
         self.worker.error.connect(self._on_error)
+        self._run_stall = _StallWatch(self, 600, lambda: self._updated_est_label.setText(
+            _notice_html(["No progress for 10 minutes. Click Stop and try again."])))
+        for _sig in (self.worker.step_progress, self.worker.step_detail, self.worker.status,
+                     self.worker.batch_info, self.worker.frame_count, self.worker.warmup_active,
+                     self.worker.progress):
+            _sig.connect(lambda *_a: self._run_stall.beat())
+        self.worker.finished.connect(lambda: None if getattr(self, "_complete_pending", False)
+                                     else self._run_stall.stop())
+        self._run_stall.start()
         self.worker.done.connect(self._on_done)
         self.worker.stopped.connect(self._on_stopped)
         self.worker.finished.connect(self._on_finished)
@@ -8386,6 +8458,11 @@ class MainWindow(QMainWindow):
         with Star Trail and Timelapse behind it. The star trail file is ready by now
         (the in-run stacker just finished). Falls back to the old standalone summary
         popup only if the creator window fails to open, so the user is never stranded."""
+        if getattr(self, "_run_stall", None) is not None:
+            self._run_stall.stop()
+        problem, self._share_problem = getattr(self, "_share_problem", ""), ""
+        if problem:
+            QTimer.singleShot(800, lambda: _warn_user("Something is missing", problem))
         folder = getattr(self, "_done_output_folder", "") or self._output_input.text().strip()
         _stop = getattr(self, "_stop_info", None)
         if _stop:
@@ -8426,6 +8503,7 @@ class MainWindow(QMainWindow):
                 pass
         self._all_share_threads = []
         self._share_stack_thread = None
+        self._share_problem = ""
 
     def _start_share_stacker(self, original_dir, cleaned_dir):
         """Called at the START of a run. Begins building the star trail + before-after
@@ -8465,6 +8543,8 @@ class MainWindow(QMainWindow):
             _free = _ps.virtual_memory().available
             if _free < _need * 8:          # keep a wide margin for the batch itself
                 want_original_star = False
+                self._share_problem = ("The before picture (from your original photos) wasn't "
+                                       "made, because this computer is low on memory.")
                 print(f"[share] skipping the original-frames star trail: "
                       f"{_free // (1024*1024)}MB free is tight for another "
                       f"{_need // (1024*1024)}MB stack", flush=True)
@@ -8489,8 +8569,11 @@ class MainWindow(QMainWindow):
             self._all_share_threads.append(t)
             self._share_stack_ws = ws_dir
             t.start()
-        except Exception:
+        except Exception as e:
+            _log_app_error("share stacker did not start", exc=e)
             self._share_stack_thread = None
+            self._share_problem = ("The star trail and video couldn't be made. Your photos "
+                                   "are still cleaned.")
 
     def _on_share_stack_done(self, result):
         """The in-run stacker finished. `result` is {"produced": {kind: path},
@@ -8510,6 +8593,9 @@ class MainWindow(QMainWindow):
         # Every enabled output that DIDN'T build says so, with the reason -- a run
         # must never again end "Complete!" with no video, no star trail, and no
         # explanation in the log (the v2.76 Windows field report).
+        if skipped:
+            names = ", ".join(_SHARE_KIND_LABELS.get(k, "extra picture") for k in skipped)
+            self._share_problem = (f"Couldn't make: {names}. Your cleaned photos are saved.")
         for kind, reason in skipped.items():
             label = _SHARE_KIND_LABELS.get(kind, "share output")
             msg = f"Couldn't build the {label}: {reason}"
@@ -8549,8 +8635,13 @@ class MainWindow(QMainWindow):
         """The in-run stacker hit an error rendering the star trail / video. Note it in
         the status log (the cleaned frames themselves are fine and already saved) and
         still complete the run so the user is never left stuck on 'Finishing...'."""
-        line = f"Could not finish the star trail / video: {msg}"
+        line = "Could not finish the star trail / video."
         _log_app_error("share stacker failed", detail=msg)
+        # The stacker is gone: a run that finishes after this must not wait for it.
+        self._share_stack_thread = None
+        self._share_problem = ("The star trail and video couldn't be made. Your cleaned "
+                               "photos are saved. You can make them on the Star Trail and "
+                               "Timelapse tabs.")
         try:
             self._status_out.append(line)
         except Exception:
@@ -9016,8 +9107,13 @@ class MainWindow(QMainWindow):
                 f.write('\n'.join(lines) + '\n')
             self._last_log_path = _full  # opened by the "View Star Log" link
             _set_current_star_log(_full)  # caught errors mirror into this file
-        except OSError:
-            pass
+        except OSError as e:
+            _log_app_error("Star Log could not be saved", exc=e, detail=workspace)
+            try:
+                self._status_out.append(
+                    "The Star Log couldn't be saved. The drive may be full or read-only.")
+            except Exception:
+                pass
 
         # Keep the top of STC Extras tidy: tuck all but the newest of each run-log
         # type into Archive/. Move-only (never deletes/overwrites); a sweep failure
@@ -9087,7 +9183,11 @@ class MainWindow(QMainWindow):
         # The pictures are made FIRST, in a temporary spot, and only finished ones are copied
         # into the cleaned folder, so a stopped or failed run leaves nothing behind.
         import tempfile as _tf
-        self._fast_tmp_dir = _tf.mkdtemp(prefix="stc_turbo_")
+        try:
+            self._fast_tmp_dir = _tf.mkdtemp(prefix="stc_turbo_")
+        except OSError:
+            self._error_label.setText("Could not start TURBO. Your computer's drive may be full.")
+            return
         save_as = os.path.join(self._fast_tmp_dir, "TURBO.jpg")
         self._fast_save_as = save_as
         self._fast_folder = folder
@@ -9123,6 +9223,9 @@ class MainWindow(QMainWindow):
         th.done.connect(self._on_fast_done)
         th.failed.connect(self._on_fast_failed)
         self._fast_thread = th
+        self._fast_stall = _StallWatch(self, 300, lambda: self._error_label.setText(
+            "TURBO has made no progress for 5 minutes. Click the red button to stop, then try again."))
+        self._fast_stall.start()
         th.start()
 
     def _stop_fast_preview(self):
@@ -9140,6 +9243,8 @@ class MainWindow(QMainWindow):
     def _fast_finish_ui(self):
         """Put the setup page back after TURBO ends (finished, stopped or failed)."""
         self._stop_fast_spin()
+        if getattr(self, "_fast_stall", None) is not None:
+            self._fast_stall.stop()
         self._fast_btn.setText("TURBO")
         self._fast_btn.setStyleSheet(self._fast_btn_css)
         self._fast_btn.setEnabled(True)
@@ -9152,6 +9257,9 @@ class MainWindow(QMainWindow):
 
     def _on_fast_progress(self, done, total):
         """Show how far TURBO is on the button itself (it is also the Stop button)."""
+        if getattr(self, "_fast_stall", None) is not None:
+            self._fast_stall.beat()
+            self._error_label.setText("")
         if getattr(self, "_fast_run", None):
             self._fast_run["done"] = done
         self._fast_count = (done, total)
@@ -9259,6 +9367,9 @@ class MainWindow(QMainWindow):
         self._fast_drop_tmp()
         self._write_turbo_log("Finished", pictures=[p for p in (dest, reverse) if p])
         self._update_open_btn_state()
+        warns = list(getattr(self._fast_thread, "warns", []))
+        if warns:
+            self._error_label.setText(_notice_html(warns))
         self._open_turbo_results(dest, reverse)
 
     def _write_turbo_log(self, outcome, pictures=(), error=""):
@@ -9304,7 +9415,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtGui import QDesktopServices
 
         def show(path):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+            _open_url(QUrl.fromLocalFile(path))
         _open_folder_in_file_manager(os.path.dirname(picture))
         if reverse:
             QTimer.singleShot(700, lambda: show(reverse))
@@ -10056,23 +10167,32 @@ class TimelapsePanel(QWidget):
 
     def _set_poster(self):
         """Before a video exists: show the instructional placeholder. Once one does:
-        show a still (star trail image, else first frame) with the white play button,
-        and clicking it plays the video."""
-        path = self._star_path if (self._star_path and os.path.isfile(self._star_path)) else \
-            (self._frames[0] if self._frames else None)
-        pm0 = QPixmap(path) if path else QPixmap()
-        has_video = bool(self._play_path and os.path.isfile(self._play_path))
-        if has_video and not pm0.isNull():
-            # Fit into the fixed landscape box; portrait centers with side margins.
-            pm = pm0.scaled(_PREVIEW_W, _PREVIEW_H, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            self._draw_play_button(pm)
-            self._poster.setPixmap(pm)
-            self._poster.show()
-            self._poster_placeholder.hide()
-        else:
+        show a still taken FROM THE VIDEO named under the picture, with the white
+        play button; clicking it plays that video. The Source choice does not
+        change it: it used to show the first frame of whatever Source was picked,
+        which put an uncleaned photo over the cleaned video's name (2026-12-30)."""
+        if not (self._play_path and os.path.isfile(self._play_path)):
             self._poster_placeholder.setFixedSize(_PREVIEW_W, _PREVIEW_H)
             self._poster_placeholder.show()
             self._poster.hide()
+            return
+        key = (self._play_path, os.path.getmtime(self._play_path))
+        if key != getattr(self, "_still_key", None):
+            img = _video_poster(self._play_path, frac=0.0)
+            self._still_key = key
+            self._still = QPixmap.fromImage(img) if img is not None else QPixmap()
+        if self._still.isNull():
+            # A video OpenCV cannot read still gets a box to press play on.
+            pm = QPixmap(_PREVIEW_W, _PREVIEW_H)
+            pm.fill(Qt.black)
+        else:
+            # Fit into the fixed landscape box; portrait centers with side margins.
+            pm = self._still.scaled(_PREVIEW_W, _PREVIEW_H, Qt.KeepAspectRatio,
+                                    Qt.SmoothTransformation)
+        self._draw_play_button(pm)
+        self._poster.setPixmap(pm)
+        self._poster.show()
+        self._poster_placeholder.hide()
 
     def _draw_play_button(self, pm):
         """Draw a white play button -- circle outline with a filled triangle,
@@ -10150,7 +10270,9 @@ class TimelapsePanel(QWidget):
         from PySide6.QtGui import QDesktopServices
         from PySide6.QtCore import QUrl
         if self._play_path and os.path.isfile(self._play_path):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(self._play_path))
+            _open_url(QUrl.fromLocalFile(self._play_path))
+        elif self._play_path:
+            _warn_user("Video not found", f"This video is no longer there:\n\n{self._play_path}")
 
     def _sync_style(self):
         """Grey out Smoothing when Building Trails is chosen.
@@ -10395,6 +10517,7 @@ class TimelapsePanel(QWidget):
         self._render_started = time.time()
         self._last_progress = self._render_started
         self._frame_done = self._frame_total = 0
+        self._warns, self._fail_why = [], ""
         self._stall_logged = False
         self._partial_line = ""
         self._spin_idx = 0
@@ -10477,6 +10600,9 @@ class TimelapsePanel(QWidget):
         lines = (getattr(self, "_partial_line", "") + data).split("\n")
         self._partial_line = lines.pop()
         for line in lines:
+            why = _worker_note(line.strip(), self.__dict__.setdefault("_warns", []))
+            if why:
+                self._fail_why = why
             if line.startswith("TIMELAPSE_PROGRESS:"):
                 try:
                     i, n = line.split(":", 1)[1].strip().split("/")
@@ -10506,7 +10632,9 @@ class TimelapsePanel(QWidget):
             self._remove_partial()
             return
         if code == 0 and self._out_path and os.path.exists(self._out_path):
-            self._say(f"Done: {os.path.basename(self._out_path)}")
+            done = f"Done: {os.path.basename(self._out_path)}"
+            warns = getattr(self, "_warns", [])
+            self._say(done + "<br>" + _notice_html(warns) if warns else done)
             self._play_path = self._out_path
             self._tl_idx = 0                    # a fresh render is newest: show it
             self._refresh_play_state()          # light up the play button + Open Video button
@@ -10522,7 +10650,10 @@ class TimelapsePanel(QWidget):
             _log_app_error("timelapse render failed",
                            detail=f"exit code {code}; last output:\n  "
                                   + "\n  ".join(getattr(self, "_out_tail", ["(none)"])))
-            self._say("The timelapse didn't finish. The Star Log has the detail.")
+            # A half-made video looks like a finished one in the list, so it goes.
+            self._remove_partial()
+            why = getattr(self, "_fail_why", "") or "The Star Log has the detail."
+            self._say(_notice_html(["The timelapse didn't finish.", why]))
 
     def _remove_partial(self):
         """Delete a half-written output file left by a cancelled/failed render."""
@@ -11549,7 +11680,9 @@ class StarTrailPanel(QWidget):
         from PySide6.QtGui import QDesktopServices
         from PySide6.QtCore import QUrl
         if self._star_path and os.path.isfile(self._star_path):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(self._star_path))
+            _open_url(QUrl.fromLocalFile(self._star_path))
+        elif self._star_path:
+            _warn_user("Picture not found", f"This picture is no longer there:\n\n{self._star_path}")
 
     def _open_folder(self):
         """Open the folder holding the star trail (or the cleaned folder) in Finder / Explorer."""
@@ -11557,7 +11690,7 @@ class StarTrailPanel(QWidget):
         from PySide6.QtCore import QUrl
         folder = os.path.dirname(self._star_path) if self._star_path else self._cleaned
         if folder and os.path.isdir(folder):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+            _open_url(QUrl.fromLocalFile(folder))
 
     def _on_bright_changed(self, v):
         """Show the slider's setting: 'No change' in the middle, else the signed number."""
@@ -11853,6 +11986,7 @@ class StarTrailPanel(QWidget):
             self._phase_bounds[name] = (lo, acc)
         self._measured = {}     # phase timings reported by this build, saved at finish
         self._build_cancelled = False
+        self._warns, self._fail_why = [], ""
         self._out_tail = []          # fresh output tail for this build
         self._build_btn.setText("Stop")
         self._sync_ready_state()          # hides the Open buttons while building
@@ -11887,7 +12021,26 @@ class StarTrailPanel(QWidget):
         self._proc.setProcessChannelMode(QProcess.MergedChannels)
         self._proc.readyReadStandardOutput.connect(self._on_proc_output)
         self._proc.finished.connect(self._on_proc_finished)
+        self._proc.errorOccurred.connect(self._on_proc_error)
+        self._stall = _StallWatch(self, self.STALL_SECONDS, self._on_stall)
+        self._stall.start()
         self._proc.start(sys.executable, pargs)
+
+    STALL_SECONDS = 300
+
+    def _on_stall(self):
+        """Nothing from the builder for a while: say so on the bar."""
+        self._phase_text = "No progress for 5 minutes. Click Stop and try again."
+        _log_app_error("star trail build has stopped moving",
+                       detail="last output:\n  " + "\n  ".join(self._out_tail or ["(none)"]))
+
+    def _on_proc_error(self, error):
+        """A builder that never STARTS sends no "finished" signal, so without this the
+        spinner counts up forever with the controls locked."""
+        if error == QProcess.FailedToStart:
+            self._out_tail = [f"the builder did not start: {self._proc.errorString()}"]
+            self._fail_why = "It couldn't be started. Restart Star Trail CleanR and try again."
+            self._on_proc_finished(-1, QProcess.CrashExit)
 
     def _set_phase_frac(self, name, frac):
         """Move the bar to `frac` (0..1) of phase `name`'s time-weighted segment
@@ -11926,8 +12079,15 @@ class StarTrailPanel(QWidget):
         # reason in the Star Log instead of a bare "didn't finish".
         self._out_tail = (getattr(self, "_out_tail", [])
                           + [l for l in data.splitlines() if l.strip()])[-15:]
+        if getattr(self, "_stall", None) is not None:
+            self._stall.beat()
         for line in data.splitlines():
             s = line.strip()
+            why = _worker_note(s, self.__dict__.setdefault("_warns", []))
+            if why:
+                self._fail_why = why
+            if s.startswith(("STC_WARN:", "STC_ERROR:")):
+                continue
             if s.startswith("HOTPIX_SKIPPED:"):
                 self._skip_msg = s.split(":", 1)[1].strip()
                 continue
@@ -12079,6 +12239,8 @@ class StarTrailPanel(QWidget):
         can act on.
         """
         self._purge_scratch()                # a Stop kills the builder before it can tidy up
+        if getattr(self, "_stall", None) is not None:
+            self._stall.stop()
         if getattr(self, "_spin_timer", None) is not None:
             self._spin_timer.stop()          # stop the spinner/timer before final status
         self._build_btn.setText("Create Star Trail")   # leave "Stop"; the sync picks the final wording
@@ -12122,11 +12284,12 @@ class StarTrailPanel(QWidget):
             self._star_path = _out          # preview + Open now point at the just-built file
             self._refresh_builds(select_newest=True)   # ALWAYS shows the new build,
             # including the first one in a window that opened before any trail existed
+            notes = list(getattr(self, "_warns", []))
             if getattr(self, "_skip_msg", ""):
-                self._status_lbl.setText("Kept the plain trail. " + self._skip_msg)
-                self._status_lbl.setWordWrap(True)
-            else:
-                self._status_lbl.setText("")   # no "done" text; the trail just updates
+                notes.insert(0, "Hot pixels weren't removed. Kept the plain trail.")
+            self._status_lbl.setWordWrap(True)
+            # no "done" text; the trail just updates
+            self._status_lbl.setText(_notice_html(notes) if notes else "")
             # The flash finder's plain-English summary goes into the Star Log (best effort).
             try:
                 if getattr(self, "_ff_lines", None) and _CURRENT_STAR_LOG and os.path.isfile(_CURRENT_STAR_LOG):
@@ -12164,9 +12327,14 @@ class StarTrailPanel(QWidget):
                 # Say where the frames went and offer to open that folder (it may be a
                 # custom folder, so the Open Cleaned Folder buttons would not show it).
                 self._status_lbl.setVisible(True)
-                self._status_lbl.setText("Frames saved to " + self._frames_saved_to
-                                         + (f" ({self._frames_partial})"
-                                            if getattr(self, "_frames_partial", "") else ""))
+                import html as _html
+                notes = list(getattr(self, "_warns", []))
+                if getattr(self, "_skip_msg", ""):
+                    notes.insert(0, "Hot pixels weren't removed. Kept the plain trail.")
+                if getattr(self, "_frames_partial", ""):
+                    notes.insert(0, self._frames_partial[:1].upper() + self._frames_partial[1:] + ".")
+                self._status_lbl.setText("Frames saved to " + _html.escape(self._frames_saved_to)
+                                         + ("<br>" + _notice_html(notes) if notes else ""))
                 self._sync_frames_open()
                 try:
                     if _CURRENT_STAR_LOG and os.path.isfile(_CURRENT_STAR_LOG):
@@ -12181,7 +12349,9 @@ class StarTrailPanel(QWidget):
             _log_app_error("star trail build failed",
                            detail=f"exit code {code}; last output:\n  "
                                   + "\n  ".join(getattr(self, "_out_tail", ["(none)"])))
-            self._status_lbl.setText("The star trail didn't finish. The Star Log has the detail.")
+            why = getattr(self, "_fail_why", "") or "The Star Log has the detail."
+            self._status_lbl.setWordWrap(True)
+            self._status_lbl.setText(_notice_html(["The star trail didn't finish.", why]))
 
     def shutdown(self):
         """Stop an in-progress rebuild; called by CreatorWindow's closeEvent (this
@@ -12545,9 +12715,10 @@ class SummaryPanel(QWidget):
             if folder and os.path.isdir(folder):
                 _open_folder_in_file_manager(folder)
         elif os.path.isfile(path):
-            from PySide6.QtGui import QDesktopServices
             from PySide6.QtCore import QUrl
-            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+            _open_url(QUrl.fromLocalFile(path))
+        else:
+            _warn_user("Video not found", f"This video is no longer there:\n\n{path}")
 
     def shutdown(self):
         """No background job on this tab; here so CreatorWindow can call it uniformly."""

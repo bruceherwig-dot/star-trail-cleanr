@@ -446,6 +446,26 @@ _SF_DATALESS = 0x40000000
 _WIN_CLOUD_ATTRS = 0x1000 | 0x40000 | 0x400000
 
 
+MASK_UNREADABLE_TEXT = ("The saved foreground mask couldn't be read, so nothing was made. "
+                        "Open the mask and save it again.")
+
+
+class MaskUnreadable(ValueError):
+    """A mask file is there but cannot be read. Going on without it would leave the
+    ground unprotected while the person believes it is protected."""
+
+
+def read_mask(path):
+    """The painted mask at `path` as greyscale, None if there is no mask file, and
+    MaskUnreadable if the file is there but cannot be read."""
+    if not path or not os.path.exists(path):
+        return None
+    m = robust_imread(path, cv2.IMREAD_GRAYSCALE)
+    if m is None:
+        raise MaskUnreadable(MASK_UNREADABLE_TEXT)
+    return m
+
+
 def same_folder(a: Union[str, Path], b: Union[str, Path]) -> bool:
     """True when the two paths are the same folder on disk, however they are spelled:
     different capital letters on a Mac or Windows drive, a shortcut (symlink), or a

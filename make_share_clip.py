@@ -277,6 +277,7 @@ def _stack(dirpath, names, cw, ch, label):
             print(f"  {label}: {i + 1}/{len(names)}", flush=True)
     print(f"  {label}: stacked {used} of {len(names)} frames", flush=True)
     dropped = missing + unreadable
+    _LEFT_OUT.update(dropped)
     if dropped:
         print("  " + "!" * 60, flush=True)
         print(f"  WARNING [{label}]: {len(dropped)} frame(s) NOT stacked "
@@ -461,6 +462,7 @@ def _stack_fullres(dirpath, names, label):
             print(f"  {label}: {i + 1}/{len(names)}", flush=True)
     print(f"  {label}: stacked {used} of {len(names)} frames", flush=True)
     dropped = missing + unreadable
+    _LEFT_OUT.update(dropped)
     if dropped:
         print("  " + "!" * 60, flush=True)
         print(f"  WARNING [{label}]: {len(dropped)} frame(s) NOT stacked "
@@ -552,6 +554,7 @@ class IncrementalStack:
         """Print the same LOUD no-silent-drop summary the batch stackers print."""
         print(f"  {self.label}: stacked {self.used} frames", flush=True)
         dropped = self.missing + self.unreadable
+        _LEFT_OUT.update(dropped)
         if dropped:
             print("  " + "!" * 60, flush=True)
             print(f"  WARNING [{self.label}]: {len(dropped)} frame(s) NOT stacked "
@@ -1017,7 +1020,9 @@ def make_gapfilled_frames(cleaned_dir, out_dir, foreground=None, jpeg_quality=95
     ground = None
     if foreground and os.path.exists(foreground):
         m = robust_imread(foreground, cv2.IMREAD_GRAYSCALE)
-        if m is not None and first is not None and m.shape[:2] == first.shape[:2]:
+        if m is not None and first is not None:
+            if m.shape[:2] != first.shape[:2]:      # painted at another size: fit it, keep the ground safe
+                m = cv2.resize(m, (first.shape[1], first.shape[0]), interpolation=cv2.INTER_NEAREST)
             ground = m > 0
     step = sample_step(len(names), load, ground=ground)     # the sky only, never the foreground
     print(f"  Gap Fill: star step {step if step is None else round(step, 2)} px "
@@ -1069,6 +1074,9 @@ def make_gapfilled_frames(cleaned_dir, out_dir, foreground=None, jpeg_quality=95
     done = _progress["done"]
     for why in gf.notes:
         print(f"  NOTE: some frames were left as they were: {why}", flush=True)
+    if gf.notes:
+        print("STC_WARN: Gap Fill couldn't fill some photos, so they were left as they were.",
+              flush=True)
     print(f"  Gap Fill: saved {done} of {len(names)} frames to {out_dir}", flush=True)
     return done
 
@@ -1863,6 +1871,7 @@ def _smooth_stack_rows(dirpath, names, radius, taper=0.0, comet_tail_frames=0,
         print(f"  smooth star trail: stacked {used} of {n} frames "
               f"(smoothing {int(radius)}, radius {eff_radius:.1f} px)", flush=True)
     dropped = missing + unreadable
+    _LEFT_OUT.update(dropped)
     if dropped and pass_index == 0:
         print("  " + "!" * 60, flush=True)
         print(f"  WARNING [smooth star trail]: {len(dropped)} frame(s) NOT stacked "
@@ -2110,6 +2119,7 @@ def _make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
                     _print_hotpix_times(len(names))
                 except Exception as e:
                     print(f"  flash finder skipped ({type(e).__name__})", flush=True)
+                    print("STC_WARN: The search for flashes and blinking dots didn't run.", flush=True)
             except SkyDotsBail as b:
                 print(f"HOTPIX_SKIPPED: {b}", flush=True)
         except Exception as e:
@@ -2198,6 +2208,12 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
     With Gap Fill on and no folder, the gap-filled frames go into a scratch folder that is
     removed afterwards. The cleaned (or original) frames are never changed. A folder that
     already holds frames is refused unless `overwrite_frames` (the app asks first)."""
+    # A saved mask that can't be read stops the build here, before anything is made or saved.
+    from modules.workspace import find_workspace as _find_ws
+    from modules.io_safe import read_mask as _read_mask_checked
+    _ws_m = _find_ws(cleaned_dir)
+    if _ws_m:
+        _read_mask_checked(os.path.join(_ws_m, "foreground_mask.png"))
     if stack is not None or not (gap_fill or save_frames_dir or save_accumulation_dir):
         return _make_star_trail(cleaned_dir, out_path, stack, comet_tail, thicken_px,
                                 remove_hotpix, reverse, match_cleaned, out_format,
@@ -2271,8 +2287,8 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
             if bake:
                 _bn = sel if sel is not None else _all_frames(cleaned_dir)
                 _bn = [x for x in _bn if os.path.isfile(os.path.join(_gf_out, x))]
-                bake_frames(_gf_out, _bn, dest, comet_tail, taper, smooth_px,
-                            brightness_stops, _fg_arr, reverse)
+                saved = bake_frames(_gf_out, _bn, dest, comet_tail, taper, smooth_px,
+                                    brightness_stops, _fg_arr, reverse)
             stack_dir, match = _gf_out, None
         elif save_frames_dir:
             if bake:
@@ -2286,6 +2302,9 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
             saved, stack_dir, match = expected, cleaned_dir, match_cleaned
         if gap_fill or save_frames_dir:
             _report_saved(saved, expected, "frames")
+            if not save_frames_dir and saved < expected:
+                print(f"STC_WARN: Gap Fill left out {expected - saved} of {expected} photos.",
+                      flush=True)
             if stack_dir == dest:
                 # A folder that held frames from an earlier run must not leak into this
                 # star trail: stack only the frames just written.
@@ -2326,9 +2345,24 @@ def make_star_trail(cleaned_dir, out_path=None, stack=None, comet_tail=0,
                 shutil.rmtree(_d, ignore_errors=True)
 
 
+# Photos a build had to leave out (missing or unreadable), gathered from every pass so the
+# person gets one count at the end.
+_LEFT_OUT = set()
+
+
+def _print_left_out():
+    """The one line the window shows when photos were left out of what it just made."""
+    n = len(_LEFT_OUT)
+    if n:
+        what = "1 photo couldn't be read and was" if n == 1 else f"{n} photos couldn't be read and were"
+        print(f"STC_WARN: {what} left out.", flush=True)
+
+
 def _report_saved(done, expected, what):
     """Say plainly when frames could not be saved, instead of letting the run look fine."""
     if expected and done == 0:
+        print(f"STC_ERROR: None of the {what} could be saved. Check that the folder can be "
+              f"written to.", flush=True)
         raise SystemExit(f"FRAMES_NOT_SAVED: none of the {expected} {what} could be saved "
                          f"(is the folder writable, and are these photo types supported?)")
     if done < expected:
@@ -2404,18 +2438,24 @@ if __name__ == "__main__":
         st_cleaned = args.cleaned or (os.path.join(args.original, "cleaned") if args.original else None)
         if not st_cleaned:
             ap.error("--star-trail needs --cleaned (or --original to default to <original>/cleaned)")
-        make_star_trail(st_cleaned, args.out, out_format=args.out_format,
-                        comet_tail=args.comet_tail, taper=args.taper,
-                        match_cleaned=args.match_cleaned,
-                        thicken_px=args.thicken, smooth_px=args.smooth,
-                        remove_hotpix=args.remove_hotpix,
-                        gap_fill=args.gap_fill, save_frames_dir=args.save_frames,
-                        overwrite_frames=args.overwrite_frames,
-                        save_accumulation_dir=args.save_accumulation,
-                        protect_dirs=args.protect,
-                        reverse=args.reverse,
-                        trim_start=args.trim_start, trim_end=args.trim_end,
-                        brightness_stops=args.brightness)
+        from modules.io_safe import MaskUnreadable
+        try:
+            make_star_trail(st_cleaned, args.out, out_format=args.out_format,
+                            comet_tail=args.comet_tail, taper=args.taper,
+                            match_cleaned=args.match_cleaned,
+                            thicken_px=args.thicken, smooth_px=args.smooth,
+                            remove_hotpix=args.remove_hotpix,
+                            gap_fill=args.gap_fill, save_frames_dir=args.save_frames,
+                            overwrite_frames=args.overwrite_frames,
+                            save_accumulation_dir=args.save_accumulation,
+                            protect_dirs=args.protect,
+                            reverse=args.reverse,
+                            trim_start=args.trim_start, trim_end=args.trim_end,
+                            brightness_stops=args.brightness)
+        except MaskUnreadable as e:
+            print(f"STC_ERROR: {e}", flush=True)
+            raise SystemExit(2)
+        _print_left_out()
     elif args.red_map:
         if not args.original:
             ap.error("--red-map needs --original")

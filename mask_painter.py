@@ -1047,17 +1047,27 @@ class MaskPainterWidget(QWidget):
         """Open an image file from disk into the canvas as a fresh background.
 
         Reads the file with `robust_imread` (the app's safe loader that handles
-        odd paths/formats) in color; silently does nothing if it fails to load.
+        odd paths/formats) in color; says so if it fails to load.
         Resets to an empty mask via the canvas's `load_image`."""
         import cv2
         from modules.io_safe import robust_imread
         img = robust_imread(img_path, cv2.IMREAD_COLOR)
         if img is None:
+            self._say_unreadable("This photo couldn't be opened", img_path,
+                                 "Use the arrows to pick another photo.")
             return
         self._view.load_image(img)
         self._update_brush_label(self._view.brush_radius)
         # Show banner each time a new image is loaded
         self._banner.show()
+
+    def _say_unreadable(self, title, path, advice):
+        """Tell the person a picture didn't load, instead of showing a blank or old one."""
+        import os
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QMessageBox
+        QTimer.singleShot(0, lambda: QMessageBox.warning(
+            self, title, f"{title}:\n\n{os.path.basename(path)}\n\n{advice}"))
 
     def load_image_array(self, img_np):
         """Same as `load_image` but takes an already-decoded BGR numpy array
@@ -1152,13 +1162,16 @@ class MaskPainterWidget(QWidget):
 
     def load_existing_mask(self, mask_path: str):
         """Load a saved mask PNG from disk so the user can continue editing it.
-        Reads grayscale via the safe loader; ignores load failures. Call after the
+        Reads grayscale via the safe loader; says so if it can't be read. Call after the
         image is loaded so sizes line up."""
         import cv2
         from modules.io_safe import robust_imread
         mask = robust_imread(mask_path, cv2.IMREAD_GRAYSCALE)
         if mask is not None:
             self._view.load_mask(mask)
+        else:
+            self._say_unreadable("Your saved mask couldn't be opened", mask_path,
+                                 "Paint it again and save.")
 
     # ── Slots ────────────────────────────────────────────────────────────────
     # Small handlers connected to the toolbar controls; each just forwards to the
