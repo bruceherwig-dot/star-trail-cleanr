@@ -128,9 +128,12 @@ MIN_FRAME_SHORT_SIDE = 1280
 
 # TURBO saves its two pictures into the cleaned folder. They are finished pictures, never frames,
 # so every reader of a photo folder skips them. Only the names TURBO itself makes are matched:
-# <night>_TURBO_<date>.jpg and <night>_TURBO_REMOVED_<date>.jpg, numbered on a repeat (and the
-# undated _REVERSE names of v3.30 and v3.31). A person's own photo with "turbo" in its name is kept.
-_TURBO_NAME = re.compile(r"_TURBO((_REMOVED)?_\d{4}-\d{2}-\d{2}(_\d+)?|_REVERSE(_\d+)?)?\.[Jj][Pp][Ee]?[Gg]$")
+# _TURBO_<night>_<date>.jpg and _TURBO_REMOVED_<night>_<date>.jpg, numbered on a repeat, plus the
+# names of earlier versions: <night>_TURBO_<date>.jpg (v3.32 to v3.36) and _REVERSE (v3.30, v3.31).
+# A person's own photo with "turbo" in its name is kept.
+_TURBO_NAME = re.compile(r"(^_TURBO_.+_\d{4}-\d{2}-\d{2}(_\d+)?(_REMOVED(_\d+)?)?"
+                         r"|_TURBO((_REMOVED)?_\d{4}-\d{2}-\d{2}(_\d+)?|_REVERSE(_\d+)?)?)"
+                         r"\.[Jj][Pp][Ee]?[Gg]$")
 
 
 def is_turbo_picture(name):

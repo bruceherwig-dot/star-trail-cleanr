@@ -268,8 +268,8 @@ def test_the_pictures_go_in_the_cleaned_folder_with_the_date():
         w._on_fast_done(str(tmp / "TURBO.jpg"), "5")
         cleaned = Path(w._fast_output)
         names = sorted(p.name for p in cleaned.iterdir())
-        assert names == [f"night_TURBO_{day}.jpg", f"night_TURBO_REMOVED_{day}.jpg"], names
-        assert w._opened == [(str(cleaned / names[0]), str(cleaned / names[1]))]
+        assert names == [f"_TURBO_REMOVED_night_{day}.jpg", f"_TURBO_night_{day}.jpg"], names
+        assert w._opened == [(str(cleaned / names[1]), str(cleaned / names[0]))]
         assert w._setup_open_btn.isEnabled(), "Open Cleaned Folder lights up"
         assert not tmp.exists(), "the temporary folder must be gone"
     finally:
@@ -282,15 +282,16 @@ def test_a_second_run_the_same_day_overwrites_nothing():
         first = S._turbo_names(td, "/x/night/", "2026-12-26")
         Path(first[1]).write_bytes(b"x")                      # even if only one of the pair is there
         second = S._turbo_names(td, "/x/night", "2026-12-26")
-        assert [Path(p).name for p in second] == ["night_TURBO_2026-12-26_2.jpg",
-                                                  "night_TURBO_REMOVED_2026-12-26_2.jpg"], second
+        assert [Path(p).name for p in second] == ["_TURBO_night_2026-12-26_2.jpg",
+                                                  "_TURBO_REMOVED_night_2026-12-26_2.jpg"], second
 
 
 def test_no_photo_reader_takes_a_turbo_picture_for_a_frame():
     import star_trail_cleanr as S
     from modules import frame_list as F
     ours = ["n_TURBO_2026-12-26.jpg", "n_TURBO_REMOVED_2026-12-26.jpg", "n_TURBO_2026-12-26_2.jpg",
-            "n_TURBO.jpg", "n_TURBO_REVERSE_2.JPG"]
+            "n_TURBO.jpg", "n_TURBO_REVERSE_2.JPG",
+            "_TURBO_n_2026-12-30.jpg", "_TURBO_REMOVED_n_2026-12-30_2.jpg", "_TURBO_n_2026-12-30_REMOVED.jpg"]
     theirs = ["turbo_0001.jpg", "IMG_1.jpg", "CAR_TURBO_1234.jpg", "RACE_TURBO_2025.jpg", "my_turbo_night.jpg", "n_TURBO_2026-12-26.tif"]
     assert not any(F.is_image_name(n) for n in ours), ours
     assert all(F.is_image_name(n) for n in theirs), theirs

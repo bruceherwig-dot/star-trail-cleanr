@@ -1519,6 +1519,130 @@ def uncovered_pieces(coords, polygons, h, w):
     return boxes
 
 
+ONE_BOX_MISSED       = 0.02     # share of the outline the fitted boxes may leave out before one box replaces them
+ONE_BOX_MAX_SKY      = 0.37     # most of the finished box that may lie outside the outline (real airplanes measure 0.12 to 0.36)
+ONE_BOX_MAX_BEND     = 0.10     # how far the outline's centre line may leave a straight line, in outline widths
+JOIN_MAX_TURN_DEG    = 1.0      # two wing lights of one airplane measure 0.2 to 0.5 degrees apart
+
+
+def _outline_bend(coords):
+    """How far the outline's centre line leaves a straight line, as a share of the outline's width."""
+    d = coords - coords.mean(axis=0)
+    vals, vecs = np.linalg.eigh(np.cov(d.T))
+    along, across = d @ vecs[:, 1], d @ vecs[:, 0]
+    edges = np.linspace(along.min(), along.max() + 1e-6, 13)
+    at, mids, widths = [], [], []
+    for a, b in zip(edges[:-1], edges[1:]):
+        sel = (along >= a) & (along < b)
+        if sel.sum() < 10:
+            continue
+        lo, hi = np.percentile(across[sel], [2, 98])
+        at.append((a + b) / 2)
+        mids.append((lo + hi) / 2)
+        widths.append(hi - lo)
+    if len(at) < 3:
+        return 0.0
+    miss = np.array(mids) - np.polyval(np.polyfit(at, mids, 1), at)
+    return float(np.abs(miss).max() / max(np.median(widths), 1.0))
+
+
+def _solid_box(coords):
+    """The corners of one padded box around the whole outline, or None when the outline is bent or
+    the finished box would take more than ONE_BOX_MAX_SKY of pixels the detector did not outline."""
+    if len(coords) < 2 or _outline_bend(coords) > ONE_BOX_MAX_BEND:
+        return None
+    (cx, cy), (rw, rh), ang = cv2.minAreaRect(coords[:, ::-1].astype(np.float32))
+    box = np.round(cv2.boxPoints(((cx, cy), (rw + 4, rh + 4), ang))).astype(np.int32)
+    x0 = min(int(box[:, 0].min()), int(coords[:, 1].min()))
+    y0 = min(int(box[:, 1].min()), int(coords[:, 0].min()))
+    wide = max(int(box[:, 0].max()), int(coords[:, 1].max())) - x0 + 1
+    tall = max(int(box[:, 1].max()), int(coords[:, 0].max())) - y0 + 1
+    drawn = np.zeros((tall, wide), np.uint8)
+    cv2.fillPoly(drawn, [(box - [x0, y0]).reshape(-1, 1, 2).astype(np.int32)], 1)
+    area = int(drawn.sum())
+    drawn[coords[:, 0] - y0, coords[:, 1] - x0] = 0          # what is left is sky the box would take
+    if int(drawn.sum()) > ONE_BOX_MAX_SKY * area:
+        return None
+    return box.tolist()
+
+
+def one_box(coords, polygons, h, w):
+    """One box around the whole of a group's outline, when the fitted boxes leave part of it out.
+
+    WHAT: coords are the (row, col) detector pixels of one group, polygons its fitted boxes.
+    Returns the corners of one rectangle around all the pixels, or None to keep the boxes.
+    WHY: the detector outlined an airplane as one shape, the fit drew a narrow box down it, and
+    smaller boxes patched around that left strips of red wing light and half a red flash behind
+    (Francesco, Pianca frames 026 and 027, and a 73 megapixel copy; Bruce, 2026-12-30: "you should
+    have created one big box for this").
+    WHEN NOT: the boxes already hold all but ONE_BOX_MISSED of the outline, or the outline is bent,
+    forked or crossing, where one box would take clean sky (_solid_box).
+    """
+    if len(coords) == 0 or not polygons:
+        return None
+    r0, c0 = int(coords[:, 0].min()), int(coords[:, 1].min())
+    blob = np.zeros((int(coords[:, 0].max()) - r0 + 1, int(coords[:, 1].max()) - c0 + 1), np.uint8)
+    blob[coords[:, 0] - r0, coords[:, 1] - c0] = 1
+    cov = np.zeros_like(blob)
+    for corners in polygons:
+        pts = (np.array(corners, np.int32).reshape(-1, 2) - np.array([c0, r0], np.int32)).reshape(-1, 1, 2)
+        cv2.fillPoly(cov, [pts], 1)
+    if int((blob & (1 - cov)).sum()) <= ONE_BOX_MISSED * int(blob.sum()):
+        return None
+    ys, xs = np.nonzero(blob)
+    return _solid_box(np.column_stack([ys + r0, xs + c0]))
+
+
+def join_overlapping_groups(det_list, groups, h, w):
+    """Groups that are one airplane's two sides become one, so they can share one box.
+
+    WHAT: returns a new list of groups. Two are joined only when their detector pixels touch, every
+    outline in the joined set is within JOIN_MAX_TURN_DEG of every other, and the whole still makes
+    one straight solid box (_solid_box). Biggest first, so the order given does not matter.
+    WHY: an airplane's two wing lights came out as two outlines that barely overlap (0.3 percent on
+    a 73 megapixel copy of Francesco's frame 027), two boxes and a sliver of red flash between them.
+    Wing lights run exactly parallel; crossing and diverging trails do not and stay apart.
+    """
+    items = []                                  # [group, coords, pixel ids, angles, lowest, highest]
+    for grp in groups:
+        if not grp:
+            continue
+        coords = np.vstack([det_list[i]["coords"] for i in grp])
+        if len(coords) < 2:
+            items.append([list(grp), coords, None, [], None, None])
+            continue
+        _, vecs = np.linalg.eigh(np.cov((coords - coords.mean(axis=0)).T))
+        angle = math.degrees(math.atan2(vecs[0, 1], vecs[1, 1])) % 180.0
+        items.append([list(grp), coords, np.unique(coords[:, 0].astype(np.int64) * w + coords[:, 1]),
+                      [angle], coords.min(axis=0), coords.max(axis=0)])
+    items.sort(key=lambda it: (-len(it[1]), tuple(it[1][0]) if len(it[1]) else ()))
+
+    def parallel(a, b):
+        return all(min(abs(x - y) % 180.0, 180.0 - abs(x - y) % 180.0) <= JOIN_MAX_TURN_DEG
+                   for x in a for y in b)
+
+    i = 0
+    while i < len(items):
+        j = i + 1
+        while j < len(items):
+            a, b = items[i], items[j]
+            if (a[2] is None or b[2] is None or not parallel(a[3], b[3])
+                    or (a[5] < b[4]).any() or (b[5] < a[4]).any()
+                    or not np.intersect1d(a[2], b[2], assume_unique=True).size):
+                j += 1
+                continue
+            both = np.vstack([a[1], b[1]])
+            if _solid_box(both) is None:
+                j += 1
+                continue
+            items[i] = [a[0] + b[0], both, np.union1d(a[2], b[2]), a[3] + b[3],
+                        np.minimum(a[4], b[4]), np.maximum(a[5], b[5])]
+            del items[j]
+            j = i + 1                           # the set grew, look at the others again
+        i += 1
+    return [it[0] for it in items]
+
+
 def bands_for_blob(blob):
     """Thin bands for a crossing blob (uint8 0/1 crop), or None to keep the blob as it is."""
     bands = _bands_from_blob(blob)

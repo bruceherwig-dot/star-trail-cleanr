@@ -215,7 +215,7 @@ from PIL import Image
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QComboBox, QProgressBar,
-    QTextEdit, QFileDialog, QStackedWidget, QCheckBox, QFrame,
+    QTextEdit, QPlainTextEdit, QFileDialog, QStackedWidget, QCheckBox, QFrame,
     QSpinBox, QTabWidget, QTextBrowser, QScrollArea, QMessageBox, QDialog, QSlider, QToolTip,
     QGridLayout, QSizePolicy,
 )
@@ -379,6 +379,35 @@ class _StallWatch:
             self.on_stall()
 
 
+SUPPORT_EMAIL = "bruceherwig+startrailcleanr@gmail.com"
+
+
+def _os_line():
+    """The computer in a few words, for a support note."""
+    import platform as _p
+    if _p.system() == "Darwin":
+        return "Mac (Apple Silicon)" if _p.machine() == "arm64" else "Mac (Intel)"
+    if _p.system() == "Windows":
+        return f"Windows {_windows_release_label()}"
+    return _p.system()
+
+
+def _save_job_log(cleaned_folder, kind, outcome, lines):
+    """Keep a short log of a star trail or timelapse job for Email Support, and
+    remember which folder it was in. Best effort: a log never stops a job."""
+    try:
+        from modules import support_report
+        from modules.workspace import output_workspace
+        if not cleaned_folder or not os.path.isdir(cleaned_folder):
+            return
+        SETTINGS.setValue("last_cleaned_folder", cleaned_folder)
+        support_report.write_job_log(
+            output_workspace(cleaned_folder, create=True), kind, outcome,
+            [f"App: Beta v{VERSION}  |  {_os_line()}"] + list(lines))
+    except Exception as e:
+        _log_app_error(f"{kind} log could not be saved", exc=e)
+
+
 def _open_url(url):
     """Hand a file or web address to the computer to open, and say so if it won't."""
     from PySide6.QtGui import QDesktopServices
@@ -425,16 +454,17 @@ def _removed_name(turbo_path):
 
 def _turbo_names(output_folder, photo_folder, day=None):
     """The two file names TURBO saves in the cleaned folder, ending in the date it ran:
-    <night>_TURBO_<date>.jpg and <night>_TURBO_REMOVED_<date>.jpg. A second run the same day
-    gets _2 and so on, the same number on both, so nothing is ever overwritten."""
+    _TURBO_<night>_<date>.jpg and _TURBO_REMOVED_<night>_<date>.jpg. The leading underscore puts
+    both at the top of the folder, above the cleaned frames. A second run the same day gets _2 and
+    so on, the same number on both, so nothing is ever overwritten."""
     import datetime
     night = os.path.basename(photo_folder.rstrip("/\\")) or "night"
     day = day or datetime.date.today().isoformat()
     number = 1
     while True:
         tail = f"{day}.jpg" if number == 1 else f"{day}_{number}.jpg"
-        pair = (os.path.join(output_folder, f"{night}_TURBO_{tail}"),
-                os.path.join(output_folder, f"{night}_TURBO_REMOVED_{tail}"))
+        pair = (os.path.join(output_folder, f"_TURBO_{night}_{tail}"),
+                os.path.join(output_folder, f"_TURBO_REMOVED_{night}_{tail}"))
         if not any(os.path.exists(p) for p in pair):
             return pair
         number += 1
@@ -4027,6 +4057,105 @@ class MainWindow(QMainWindow):
 
     # ── Settings tab ─────────────────────────────────────────────────────────
 
+    support_sent = Signal(bool)      # Email Support: did the note go through?
+
+    def _build_support_box(self, layout):
+        """Email Support: the person's address and note, sent with their latest logs.
+        Pressing Send is their permission to include the logs."""
+        layout.addWidget(make_section_heading("Email Support"))
+        layout.addSpacing(HEADING_BODY_GAP_PX)
+        layout.addWidget(make_body_text(
+            "Stuck, or did we miss a trail? Send Bruce a note. Your recent logs go with it."))
+        box = QVBoxLayout()
+        box.setContentsMargins(16, 6, 0, 0)
+        box.setSpacing(8)
+        css = (f"font-size: 14px; padding: 6px; border: 1px solid {CARD_BORDER}; "
+               f"border-radius: 6px;")
+        self._support_from = QLineEdit(SETTINGS.value("support_email", "", type=str))
+        self._support_from.setPlaceholderText("Your email, so Bruce can reply")
+        self._support_from.setStyleSheet(css)
+        self._support_from.setFixedWidth(420)
+        box.addWidget(self._support_from)
+        self._support_note = QPlainTextEdit()
+        self._support_note.setPlaceholderText("What happened?")
+        self._support_note.setStyleSheet(css)
+        self._support_note.setFixedHeight(100)
+        self._support_note.setTabChangesFocus(True)
+        box.addWidget(self._support_note)
+        self._support_btn = QPushButton("Send to Support")
+        self._support_btn.setFixedSize(200, 34)
+        self._support_btn.setCursor(Qt.PointingHandCursor)
+        self._support_btn.setStyleSheet(_outline_btn_css(13, bold=True))
+        self._support_btn.clicked.connect(self._send_support)
+        box.addWidget(self._support_btn)
+        self._support_status = _StatusLabel()
+        self._support_status.setWordWrap(True)
+        self._support_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        box.addWidget(self._support_status)
+        layout.addLayout(box)
+        layout.addSpacing(SECTION_GAP_PX)
+        self.support_sent.connect(self._on_support_sent)
+
+    def _support_folders(self):
+        """The STC Extras folders to look in for recent logs."""
+        from modules.workspace import find_workspace
+        folder = self._folder_input.text().strip()
+        chosen = self._output_input.text().strip() or (
+            os.path.join(folder, "cleaned") if folder else "")
+        found = []
+        for f in (chosen, SETTINGS.value("last_cleaned_folder", "", type=str)):
+            if f and os.path.isdir(f):
+                ws = find_workspace(f)
+                if ws and ws not in found:
+                    found.append(ws)
+        return found
+
+    def _send_support(self):
+        """Send button: check the two boxes are filled, then send in the background."""
+        import re as _re
+        email = self._support_from.text().strip()
+        note = self._support_note.toPlainText().strip()
+        if not _re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            self._support_status.setText(_notice_html(["Please type your email address, "
+                                                       "so Bruce can reply."]))
+            return
+        if not note:
+            self._support_status.setText(_notice_html(["Please say what happened."]))
+            return
+        SETTINGS.setValue("support_email", email)
+        facts = {"app": f"Beta v{VERSION}", "computer": _os_line()}
+        folders = self._support_folders()
+        self._support_btn.setEnabled(False)
+        self._support_status.setText("Sending...")
+
+        def _go():
+            """Background thread: gather the logs and send. Always reports back."""
+            try:
+                from modules import support_report
+                ok = support_report.send(email, note, facts,
+                                         support_report.gather_logs(folders))
+            except Exception as e:
+                _log_app_error("support note not sent", exc=e)
+                ok = False
+            try:
+                self.support_sent.emit(ok)
+            except RuntimeError:
+                pass                    # the window closed while this was sending
+
+        import threading
+        threading.Thread(target=_go, daemon=True).start()
+
+    def _on_support_sent(self, ok):
+        """Say whether it went. On failure their note stays put."""
+        self._support_btn.setEnabled(True)
+        if ok:
+            self._support_note.clear()
+            self._support_status.setText("Sent. Bruce will reply by email.")
+        else:
+            self._support_status.setText(_notice_html(
+                ["It didn't send. Your note is still here.",
+                 f"Check your internet connection, or email {SUPPORT_EMAIL}"]))
+
     def _build_settings_tab(self):
         """Build the Settings tab. Three sections, top to bottom: Updates
         (manual check button), GPU Acceleration (status line + the Windows-only
@@ -4041,6 +4170,8 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(32, 32, 32, 32)
         layout.setSpacing(0)
         layout.setAlignment(Qt.AlignTop)
+
+        self._build_support_box(layout)
 
         layout.addWidget(make_section_heading("Updates"))
         layout.addSpacing(HEADING_BODY_GAP_PX)
@@ -4590,7 +4721,7 @@ class MainWindow(QMainWindow):
         relaunch_btn.clicked.connect(self._relaunch)
         outer.addWidget(relaunch_btn)
 
-        # Right: Support button. Heart and "Support" use different font sizes
+        # Right: Tip Jar button. Heart and "Tip Jar" use different font sizes
         # so the heart can be visually larger than the word. QPushButton's
         # own text would force one shared size, so we put two QLabels inside
         # the button. WA_TransparentForMouseEvents makes the labels pass
@@ -4618,7 +4749,7 @@ class MainWindow(QMainWindow):
             f"color: {BRAND_SUPPORT_FG}; font-size: 22px; background: transparent;"
         )
         _heart_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        _support_text = QLabel("Support")
+        _support_text = QLabel("Tip Jar")
         _support_text.setStyleSheet(
             f"color: {BRAND_SUPPORT_FG}; font-size: 15px; font-weight: bold; background: transparent;"
         )
@@ -8405,6 +8536,7 @@ class MainWindow(QMainWindow):
         self._updated_est_label.setText("")
         self._batch_label.setText(getattr(self, '_batch_text', ''))
         self._done_output_folder = output_folder
+        SETTINGS.setValue("last_cleaned_folder", output_folder)
         self._update_open_btn_state()
         self._switch_to_back_btn()
         # The Star Trail + Timelapse creator window opens later, in _finish_show,
@@ -10627,6 +10759,11 @@ class TimelapsePanel(QWidget):
         self._render_btn.setText("Create Timelapse")
         self._render_btn.setEnabled(True)
         self._set_options_enabled(True)
+        _outcome = ("stopped by you" if self._render_cancelled
+                    else "finished" if code == 0 else f"did not finish (code {code})")
+        _save_job_log(getattr(self, "_cleaned", None), "timelapse", _outcome,
+                      [f"Settings: {getattr(self, '_render_facts', {})}"]
+                      + list(getattr(self, "_warns", [])) + list(getattr(self, "_out_tail", [])))
         if self._render_cancelled:
             self._say("Render cancelled.")
             self._remove_partial()
@@ -11935,6 +12072,7 @@ class StarTrailPanel(QWidget):
                 args += ["--save-accumulation", os.path.join(self._frames_saved_to, "accumulation")]
             if getattr(self, "_overwrite_frames", False):
                 args.append("--overwrite-frames")
+        self._job_options = " ".join(a for a in args if a.startswith("--"))   # no folder names
         self._skip_msg = ""     # set if the foreground guard bails (HOTPIX_SKIPPED)
         self._ff_lines, self._ff_counts = [], None      # the flash finder's summary (FLASHFINDER: lines)
         if getattr(sys, "frozen", False):
@@ -12243,6 +12381,11 @@ class StarTrailPanel(QWidget):
             self._stall.stop()
         if getattr(self, "_spin_timer", None) is not None:
             self._spin_timer.stop()          # stop the spinner/timer before final status
+        _outcome = ("stopped by you" if getattr(self, "_build_cancelled", False)
+                    else "finished" if code == 0 else f"did not finish (code {code})")
+        _save_job_log(getattr(self, "_cleaned", None), "startrail", _outcome,
+                      [f"Options: {getattr(self, '_job_options', '')}"]
+                      + list(getattr(self, "_warns", [])) + list(getattr(self, "_out_tail", [])))
         self._build_btn.setText("Create Star Trail")   # leave "Stop"; the sync picks the final wording
         self._sync_ready_state()
         self._build_btn.setEnabled(True)

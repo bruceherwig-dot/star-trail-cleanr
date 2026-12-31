@@ -103,6 +103,7 @@ LOG_LEGEND = {
         "group_fitted": "One group of touching, same-direction detections was fitted with polygon(s). "
             "'result' gives the polygon count and whether the fit was straight or curved. A detection "
             "that never appears in a group_fitted box was lost before fitting.",
+        "one_box": "The fitted polygon left part of the detector outline out, so one box around the whole outline replaced it.",
         "leftover_polygon_added": "A long piece of a group's own pixels lay outside its fitted polygon "
             "(the Side lobe problem), so it got a box of its own.",
         "ground_mark_dropped": "The ground filter removed a polygon that looked like the outline of "

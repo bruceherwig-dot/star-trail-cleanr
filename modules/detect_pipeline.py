@@ -59,7 +59,7 @@ from .crossing_peel import peel_split
 from .trail_grouper import (
     group_detections, fit_polygon, fit_curved_group, _group_angle_spread,
     _try_split_parallel, _pred_to_mask, thin_fat_detections, bands_for_blob, ground_mark,
-    uncovered_pieces, MAX_ANGLE_DEG, LEFTOVER_MIN_LEN_PX, LEFTOVER_OPEN_PX,
+    uncovered_pieces, one_box, join_overlapping_groups, MAX_ANGLE_DEG, LEFTOVER_MIN_LEN_PX, LEFTOVER_OPEN_PX,
     GROUND_CHUNK_RATIO, GROUND_RIDGE_MIN,
     _CURVED_MIN_XSPAN, _CURVED_MIN_ANGLE_SPREAD, MIN_AREA, _REF_FRAME_PX,
 )
@@ -972,6 +972,15 @@ def _fit_groups(det_list: list, groups: list, h: int, w: int, log=None):
                          "%d touching detection(s) pointing the same way (within %.0f degrees) were fitted together"
                          % (len(grp), MAX_ANGLE_DEG),
                          "%d polygon(s), %s fit" % (len(corner_sets), "curved" if _curved else "straight"))
+        whole = None if _curved else one_box(all_coords, corner_sets, h, w)
+        if whole is not None:
+            corner_sets = [whole]
+            if log is not None:
+                log.count("groups_given_one_box")
+                xs_, ys_ = [q[0] for q in whole], [q[1] for q in whole]
+                log.decision("one_box", "replaced", [min(xs_), min(ys_), max(xs_), max(ys_)],
+                             "the fitted polygon left part of the detector's outline out, and the outline is one solid straight shape",
+                             "one box around all of it")
         for corners in corner_sets:
             pts = np.array(corners, dtype=np.int32).reshape(-1, 1, 2)
             cv2.fillPoly(final, [pts], 255)
@@ -1556,6 +1565,12 @@ def stage_fit_polygons(state: PipelineState, cfg: StageConfig,
     _st.count("fit.group", "groups_made", len(groups))
     log.count("groups", len(groups))
 
+    # One airplane's two sides share a group. Done here, not inside _fit_groups, so state.groups and
+    # the seam pass see the same groups that were fitted.
+    _n = len(groups)
+    groups = join_overlapping_groups(det_list, groups, h, w)
+    log.count("overlapping_groups_joined", _n - len(groups))
+
     # Fit one polygon per group (curved fit when the group is long and bends).
     _t = time.perf_counter()
     final, polygons = _fit_groups(det_list, groups, h, w, log=log)
@@ -2000,7 +2015,10 @@ def stage_seam_second_pass(state: PipelineState, cfg: StageConfig,
         groups = list(comp.values())
         log.count("bridge_merges_on_criteria", bridged)
 
-    final, polygons = _fit_groups(det_list, groups, h, w)
+    _n = len(groups)
+    groups = join_overlapping_groups(det_list, groups, h, w)
+    log.count("overlapping_groups_joined", _n - len(groups))
+    final, polygons = _fit_groups(det_list, groups, h, w, log=log)
     state.det_list = det_list
     state.groups = groups
     state.polygons, state.polygon_segs = _polys_and_segs_deduped(polygons, h, w)
