@@ -2,6 +2,17 @@
 
 ---
 
+## v3.37-beta
+Red plane lights and flashes are no longer left behind, TURBO pictures are easier to find, and failures now show a message.
+
+- **Fixed: a plane trail could be found but only partly removed,** leaving strips of red wing light and pieces of the red flashes. A trail outlined as one shape now gets one box when the narrower boxes would miss part of it, including both wing lights of one plane.
+- **Changed: the "Support" button is now "Tip Jar".**
+- **Changed: TURBO picture names are easier to find.** They now start with _TURBO_ or _TURBO_REMOVED_, then your folder name and the date.
+- **Fixed: several failures passed without saying anything,** such as a saved mask that could not be read, photos left out of Save frames, or a failed timelapse leaving half a video. Each now shows a message.
+- **Smoke tests:** 1,283 passing.
+
+---
+
 ## v3.36-beta
 TURBO catches faint red plane trails that are too weak to see in any one photo.
 

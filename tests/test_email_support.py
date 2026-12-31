@@ -48,6 +48,7 @@ def test_the_settings_box_checks_the_address_and_keeps_the_note_on_failure():
         sr.gather_logs = lambda folders: []
         try:
             w = S.MainWindow()
+            assert w._support_section.isHidden() is (not w.EMAIL_SUPPORT_READY)
             w._support_note.setPlainText("It missed a trail")
             w._support_from.setText("not an address")
             w._send_support()

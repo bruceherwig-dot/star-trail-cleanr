@@ -4059,6 +4059,11 @@ class MainWindow(QMainWindow):
 
     support_sent = Signal(bool)      # Email Support: did the note go through?
 
+    # Hidden until its mail can be delivered (2026-12-30): the server accepts the note, but
+    # startrailcleanr.com has no mailbox to send through and nothing reached Gmail. Turn on only
+    # after a test note has actually arrived.
+    EMAIL_SUPPORT_READY = False
+
     def _build_support_box(self, layout):
         """Email Support: the person's address and note, sent with their latest logs.
         Pressing Send is their permission to include the logs."""
@@ -4171,7 +4176,14 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
         layout.setAlignment(Qt.AlignTop)
 
-        self._build_support_box(layout)
+        self._support_section = QWidget()
+        _support_layout = QVBoxLayout(self._support_section)
+        _support_layout.setContentsMargins(0, 0, 0, 0)
+        _support_layout.setSpacing(0)
+        self._build_support_box(_support_layout)
+        layout.addWidget(self._support_section)
+        if not self.EMAIL_SUPPORT_READY:
+            self._support_section.hide()
 
         layout.addWidget(make_section_heading("Updates"))
         layout.addSpacing(HEADING_BODY_GAP_PX)
